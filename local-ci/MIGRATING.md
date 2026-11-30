@@ -1,0 +1,125 @@
+# Moving a repo onto local-ci
+
+When a repo is on local-ci, its GitHub workflows and a run on your machine execute the same make
+targets, and a check fails if they ever differ. When GitHub can't run jobs, for example when a
+private repo's Actions minutes run out, one command moves CI onto your machine. Each push then
+runs it, and the commit gets a `ci/local` status. panyam/notation#379 was the first repo moved,
+and its `scripts/ci.sh` is a worked example.
+
+Do the steps in order, and check each one before going on.
+
+## 1. Sort the workflows
+
+List `.github/workflows/`. Each workflow either tests the code or does something only GitHub can.
+
+- **Tests the code** (build, vet, lint, unit and integration tests, exercises). It moves to make
+  targets in step 2.
+- **GitHub-only**: publishing with OIDC (npm trusted publishing, PyPI), Pages deploys, scorecard,
+  vulncheck that files issues, release workflows. Leave its steps alone, and make its first line a
+  comment saying why:
+
+  ```yaml
+  # local-ci: github-only. npm trusted publishing needs GitHub's OIDC token.
+  ```
+
+Check: every workflow is in one of the two groups. Ask the owner about any you can't place.
+
+## 2. Move every command into make targets
+
+For each step that runs a command in a code-testing workflow, put the command in a script the
+Makefile calls. Group them the way the jobs are grouped, one target per job, named `ci-<group>`
+(`ci-go`, `ci-ui`). Then `make ci` runs every group.
+
+```make
+ci:
+	./scripts/ci.sh all
+ci-go:
+	./scripts/ci.sh go
+```
+
+- A command that needs a service (a database emulator, a server) starts its own, on a free port,
+  so a run sits beside another session's. notation's `ci.sh` starts its Datastore emulator with
+  `docker run` and passes the port down.
+- `make ci` has to leave tracked files as it found them. Restore generated files it rewrites.
+- A command the workflow runs to set up the checkout, like cloning a sibling repo, belongs in the
+  repo's `make deps`, and `ci-<group>` calls it. That's where notation's two runs had drifted.
+
+Check: `make ci` passes on a clean checkout, and `git status` is clean afterwards.
+
+## 3. Shrink the workflows to setup and one make call
+
+Each job keeps its `uses:` setup steps (checkout, setup-go, setup-node, pnpm) and one
+`run: make ci-<group>`. Every job also gets the `CI_MODE` guard, so it skips when CI runs
+locally:
+
+```yaml
+jobs:
+  test:
+    if: vars.CI_MODE != 'local'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make ci-go
+```
+
+## 4. Pin local-ci, and check the workflows from make ci
+
+Copy [`bootstrap`](bootstrap) to `scripts/local-ci`, make it executable, and set `rev` to the
+commit of the ci-actions release you're pinning. Take it from git, not by hand:
+
+```bash
+git -C ~/newstack/ci-actions rev-parse v0.1.8^{commit}
+```
+
+Then make one of the `ci-*` groups run the workflows check first:
+
+```bash
+scripts/local-ci check-workflows
+```
+
+It fails when a workflow step runs anything but `make ci` or `make ci-<group>`, or sets up
+another Node or pnpm major, or Go minor, than the machine has. GitHub-only workflows are skipped.
+
+Check: plant a stray step (`run: go test ./...`) in a workflow, and the group fails. Take it out,
+and the group passes.
+
+## 5. Install the pre-push hook
+
+```bash
+mkdir -p scripts/hooks
+printf '#!/usr/bin/env bash\nexec "$(git rev-parse --show-toplevel)/scripts/local-ci" pre-push "$@"\n' >scripts/hooks/pre-push
+chmod +x scripts/hooks/pre-push
+```
+
+Add a `hooks` target that runs `git config core.hooksPath scripts/hooks`, and run it once per
+clone. With `CI_MODE` at `local`, the hook runs `make ci`. Otherwise it runs `make prepush` if
+the Makefile has one, for checks the repo always runs locally, and does nothing if it doesn't.
+
+Check: push a branch. Nothing extra runs while `CI_MODE` is unset, apart from `make prepush`.
+
+## 6. Try local mode, then decide which mode the repo stays in
+
+```bash
+scripts/local-ci ci-mode local      # this repo's jobs skip
+git push                            # the hook runs make ci, and posts ci/local on the commit
+scripts/local-ci ci-mode            # prints the mode
+scripts/local-ci ci-mode github     # the jobs run on GitHub again
+```
+
+Check: after the push, the PR shows the GitHub jobs as skipped and `ci/local` as passed.
+
+In local mode, GitHub's merge button makes a merge commit that no hook ever saw, so it has no
+`ci/local` status. After a merge, update the default branch and run `scripts/local-ci local-ci`
+there. It runs `make ci` on the merge commit and posts the status.
+
+Which mode the repo stays in is the owner's call. A public repo runs GitHub's jobs free, so it
+usually goes back to `github`, and the check keeps the two from drifting. A private repo may stay
+on `local`.
+
+## 7. Write it down
+
+Add a line to the repo's CLAUDE.md or README: where CI lives (`make ci`, the groups), that
+workflows only set up tools and call `make ci-<group>`, and that `make hooks` installs the hook.
