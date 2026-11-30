@@ -193,48 +193,27 @@ Outputs are `url`, for `HTTP_PROXY` and `HTTPS_PROXY`, and `log`, the log's path
 
 ## local-ci (scripts, not an action)
 
-Runs a repo's whole CI on your machine when GitHub can't run its jobs, for example when a private repo's Actions minutes run out (#24). It's three scripts, in `local-ci/`.
+Runs a repo's whole CI on your machine when GitHub can't run its jobs, for example when a private repo's Actions minutes run out (#24). It also keeps a repo's GitHub runs and local runs the same: the workflows only set up tools and call `make ci-<group>`, and a check fails if they do anything else (#26). [`local-ci/MIGRATING.md`](local-ci/MIGRATING.md) has the steps to move a repo onto it.
 
 **In the repo:**
-- `make ci` runs everything CI runs. The workflows call make targets too, so the two runs can't drift.
-- Every job carries `if: vars.CI_MODE != 'local'`:
+- `make ci` runs everything CI runs, as `ci-<group>` targets. Each workflow job sets up tools, then runs one `make ci-<group>`, and carries `if: vars.CI_MODE != 'local'`.
+- `scripts/local-ci` is a copy of [`local-ci/bootstrap`](local-ci/bootstrap), with `rev` set to a ci-actions commit. `scripts/local-ci <command>` fetches that commit into `~/.cache` once, then runs it. It's the repo's only pin.
+- `scripts/hooks/pre-push` runs `scripts/local-ci pre-push`. `git config core.hooksPath scripts/hooks` installs it, once per clone.
 
-```yaml
-jobs:
-  test:
-    if: vars.CI_MODE != 'local'
-    runs-on: ubuntu-latest
-```
+**The commands:**
+- `check-workflows [--dir .github/workflows]` fails when a workflow step runs anything but `make ci` or `make ci-<group>`, or sets up another Node or pnpm major, or Go minor, than this machine has. A workflow whose first lines say `# local-ci: github-only` is skipped. That's for publishing, Pages, scorecard and vulncheck workflows, which need GitHub's OIDC token or APIs. A repo runs it from one of its `ci-*` groups.
+- `ci-mode [local|github] [owner/repo...]` sets each repo's `CI_MODE` variable, so its jobs skip and the hook runs CI instead, or deletes it, which puts the jobs back. With no mode, it prints each repo's mode. With no repos, it uses the current one.
+- `pre-push`, the hook:
+  - With `CI_MODE=local`, it runs `local-ci` on the commit being pushed, and a failure stops the push. Otherwise it runs `make prepush` if the Makefile has that target.
+  - It skips branch deletes, tags and `pr-assets/*` branches. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
+  - It unsets git's per-repo variables (`git rev-parse --local-env-vars`) first. Git exports `GIT_DIR` to hooks, and a make target that runs git in another repo, such as a dependency's clone, would otherwise act on this one.
+- `local-ci [--target ci] [--sha <sha>] [--context ci/local] [--no-status]`:
+  - It runs `make <target>` in the checkout. The checkout has to be at the commit, with no uncommitted changes to tracked files, so the result is the commit's.
+  - It posts a `ci/local` commit status with `gh api`: pending, then success or failure. A PR shows it like any other check, and branch protection can require it. `--no-status` or `LOCAL_CI_NO_STATUS=1` skips the statuses.
+  - From the pre-push hook, the commit isn't on GitHub yet, and GitHub refuses a status on it. So it skips the pending status, and posts a pass from the background once the push lands. A failure stops the push and posts nothing.
+  - The log goes to `~/.cache/local-ci/<owner_repo>/<sha>.log`. It exits 0 on a pass, 1 when the target fails, and 2 when it can't start.
 
-- `scripts/hooks/pre-push` fetches the scripts at a pinned commit and runs the hook. `git config core.hooksPath scripts/hooks` installs it, once per clone:
-
-```bash
-#!/usr/bin/env bash
-# panyam/ci-actions's local-ci pre-push hook, at a pinned commit (v0.1.7).
-rev=<commit sha of the tag>
-dir="${XDG_CACHE_HOME:-$HOME/.cache}/ci-actions/$rev"
-if [ ! -x "$dir/local-ci/pre-push" ]; then
-  mkdir -p "$dir"
-  curl -fsSL "https://github.com/panyam/ci-actions/archive/$rev.tar.gz" | tar xz --strip-components 1 -C "$dir"
-fi
-exec "$dir/local-ci/pre-push" "$@"
-```
-
-**Switching:** `local-ci/ci-mode.sh local [owner/repo...]` sets each repo's `CI_MODE` variable, so its jobs skip, and the hook runs CI before each push instead. `ci-mode.sh github` deletes the variable, which puts the jobs back. With no mode, it prints each repo's mode.
-
-**What the hook does:**
-- With `CI_MODE=local`, it runs `local-ci.sh` on the commit being pushed, and a failure stops the push. Otherwise it runs `make prepush` if the Makefile has that target, for checks the repo always runs locally.
-- It skips branch deletes, tags and `pr-assets/*` branches. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
-
-**`local-ci.sh [--target ci] [--sha <sha>] [--context ci/local] [--no-status]`:**
-- It runs `make <target>` in the checkout. The checkout has to be at the commit, with no uncommitted changes to tracked files, so the result is the commit's.
-- It posts a `ci/local` commit status with `gh api`: pending, then success or failure. A PR shows it like any other check, and branch protection can require it. `--no-status` or `LOCAL_CI_NO_STATUS=1` skips the statuses.
-- From the pre-push hook, the commit isn't on GitHub yet, and GitHub refuses a status on it. So `local-ci.sh` skips the pending status, and posts a pass from the background once the push lands. A failure stops the push and posts nothing.
-- The hook unsets git's per-repo variables (`git rev-parse --local-env-vars`) first. Git exports `GIT_DIR` to hooks, and a make target that runs git in another repo, such as a dependency's clone, would otherwise act on this one.
-- The log goes to `~/.cache/local-ci/<owner_repo>/<sha>.log`. It exits 0 on a pass, 1 when the target fails, and 2 when it can't start.
-- `make ci` has to leave tracked files as it found them, for example by restoring generated files it rewrites.
-
-The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives all three scripts in throwaway repos.
+The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives every command in throwaway repos.
 
 ## npm-publish (reusable workflow)
 

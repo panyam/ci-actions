@@ -75,4 +75,29 @@ other_head=$(git -C "$other" rev-parse HEAD)
 nested=$(repo "ci:\n\ttest \"\$\$(git -C $other rev-parse HEAD)\" = $other_head\n")
 check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
 
+# check-workflows.sh, against workflow folders written here.
+wf() { # wf <file> <body>: writes a workflow into a fresh folder, printed as the folder
+  local d; d=$(mktemp -d); printf '%b' "$2" >"$d/$1"; echo "$d"
+}
+node_major=$(node --version | grep -oE '[0-9]+' | head -1)
+good=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: $node_major\n      - run: make ci-go\n      - name: UI\n        run: make ci\n")
+check "check-workflows passes make ci and make ci-<group>" 0 "$here/check-workflows.sh" --dir "$good"
+stray=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: go test ./...\n")
+check "check-workflows rejects another command" 1 "$here/check-workflows.sh" --dir "$stray"
+contains "check-workflows names the step" "go test ./..."
+block=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: |\n          make ci-go\n")
+check "check-workflows rejects a run block" 1 "$here/check-workflows.sh" --dir "$block"
+old_node=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 14\n      - run: make ci\n")
+check "check-workflows rejects another Node major" 1 "$here/check-workflows.sh" --dir "$old_node"
+contains "check-workflows names both versions" "node 14"
+exempt=$(wf publish.yml "# local-ci: github-only. npm trusted publishing needs GitHub's OIDC token.\njobs:\n  p:\n    steps:\n      - run: npm publish\n")
+check "check-workflows skips a github-only workflow" 0 "$here/check-workflows.sh" --dir "$exempt"
+
+# bootstrap: a repo's scripts/local-ci. LOCAL_CI_HOME points it at this checkout, so nothing
+# is downloaded.
+boot=$(repo 'ci:\n\t@echo ran-ci\n')
+mkdir -p "$boot/scripts" && cp "$here/bootstrap" "$boot/scripts/local-ci"
+check "bootstrap runs a local-ci command" 0 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci check-workflows --dir $good"
+check "bootstrap refuses an unknown command" 2 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci nope"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
