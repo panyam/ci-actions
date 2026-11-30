@@ -100,4 +100,38 @@ mkdir -p "$boot/scripts" && cp "$here/bootstrap" "$boot/scripts/local-ci"
 check "bootstrap runs a local-ci command" 0 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci check-workflows --dir $good"
 check "bootstrap refuses an unknown command" 2 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci nope"
 
+# parity.sh: a base commit whose workflows run commands, then a migration that moves them.
+par=$(mktemp -d)
+git -C "$par" init -q -b main; git -C "$par" config user.email t@example.com; git -C "$par" config user.name t
+mkdir -p "$par/.github/workflows"
+printf '%b' "jobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n      - name: Build\n        run: go build ./... && go vet ./...\n      - run: make test\n      - name: UI\n        working-directory: web\n        run: |\n          pnpm install --frozen-lockfile\n          npm run build\n      - run: make testds\n" >"$par/.github/workflows/ci.yml"
+printf '%b' "jobs:\n  p:\n    steps:\n      - run: npm publish\n" >"$par/.github/workflows/publish.yml"
+printf '%b' "test:\n\tgo test ./...\n" >"$par/Makefile"
+git -C "$par" add -A; git -C "$par" commit -qm base
+base=$(git -C "$par" rev-parse HEAD)
+mkdir -p "$par/scripts"
+printf '%b' "#!/bin/sh\ngo build ./... && go vet ./...\nmake test\n(cd web && pnpm install --frozen-lockfile && npm run build)\n" >"$par/scripts/ci.sh"
+printf '%b' "test:\n\tgo test ./...\nci: ci-go\nci-go:\n\t./scripts/ci.sh\n" >"$par/Makefile"
+printf '%b' "jobs:\n  t:\n    steps:\n      - run: make ci-go\n" >"$par/.github/workflows/ci.yml"
+printf '%b' "# local-ci: github-only. npm publishing needs GitHub's OIDC token.\njobs:\n  p:\n    steps:\n      - run: npm publish\n" >"$par/.github/workflows/publish.yml"
+git -C "$par" add -A; git -C "$par" commit -qm migrate
+printf '%b' "\nemulator:\n\t@echo \"Emulator ready. Run: make testds\"\n" >>"$par/Makefile"
+git -C "$par" commit -qam "a message naming make testds"
+check "parity fails on a dropped command" 1 bash -c "cd $par && $here/parity.sh $base"
+contains "parity names the dropped command" "make testds"
+contains "parity finds a moved command" "found  go build ./... && go vet ./..."
+contains "parity finds each line of a run block" "found  npm run build"
+contains "parity skips a github-only workflow" "skip   publish.yml"
+printf '%s\n' "# old command -> where it went, or why it's gone" "make testds -> scripts/ci.sh runs the Datastore tests on its own emulator" >"$par/local-ci-parity.txt"
+mkdir -p "$par/local-ci" && mv "$par/local-ci-parity.txt" "$par/local-ci/parity.txt"
+check "parity passes once the drop is explained" 0 bash -c "cd $par && $here/parity.sh $base"
+contains "parity shows the explanation" "listed make testds -> scripts/ci.sh runs the Datastore tests"
+
+# local-ci.sh carries a `local-ci-summary:` line from make's output.
+sum=$(repo 'ci:\n\t@echo local-ci-summary: 3 Go tests\n')
+check "local-ci reports the summary" 0 bash -c "cd $sum && $here/local-ci.sh --no-status"
+contains "local-ci shows the summary" "passed in"
+contains "local-ci includes the count" "s: 3 Go tests"
+check "bootstrap runs parity" 0 bash -c "cd $par && LOCAL_CI_HOME=$(dirname "$here") $here/bootstrap parity $base"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
