@@ -8,6 +8,11 @@
 # it's github. `git push --no-verify` skips the hook. Install it with the snippet in local-ci's
 # README section.
 set -euo pipefail
+# git exports GIT_DIR and friends to hooks. A make target that runs git in another repo, such as a
+# dependency's clone, would then act on this repo instead. A hook runs at the top of the work
+# tree, so git finds this repo without them.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(git rev-parse --show-toplevel)
 

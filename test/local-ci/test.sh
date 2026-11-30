@@ -69,4 +69,10 @@ check "pre-push skips a branch delete" 0 push "$fail" local refs/heads/main "$ze
 check "pre-push skips a tag" 0 push "$fail" local refs/tags/v1
 check "pre-push skips pr-assets branches" 0 push "$fail" local refs/heads/pr-assets/12
 
+# A hook runs with git's GIT_DIR exported. A make target that runs git in another repo must
+# still see that repo, not the one being pushed.
+other_head=$(git -C "$other" rev-parse HEAD)
+nested=$(repo "ci:\n\ttest \"\$\$(git -C $other rev-parse HEAD)\" = $other_head\n")
+check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

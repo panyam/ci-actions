@@ -7,12 +7,15 @@
 # It runs `make <target>` (default `ci`) in the checkout it's called from. That checkout has to be
 # at <sha> (default HEAD) with no uncommitted changes to tracked files, so the result is the
 # commit's. It posts a pending status, then success or failure, with `gh api` on the repo's
-# origin. --no-status, or LOCAL_CI_NO_STATUS=1, skips the statuses. The log goes to
+# origin. When GitHub doesn't have the commit yet, as from a pre-push hook, it posts only a pass,
+# in the background, once the push lands. --no-status, or LOCAL_CI_NO_STATUS=1, skips the statuses. The log goes to
 # ${XDG_CACHE_HOME:-~/.cache}/local-ci/<owner_repo>/<sha>.log.
 #
 # Exit codes: 0 passed, 1 the target failed, 2 it couldn't start (bad arguments, a dirty tree, or
 # the checkout isn't at <sha>).
 set -euo pipefail
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 target=ci sha="" context=ci/local status=1
 [ "${LOCAL_CI_NO_STATUS:-}" = 1 ] && status=0
@@ -48,13 +51,36 @@ mkdir -p "$log_dir"
 log="$log_dir/$sha.log"
 
 post() { # post <state> <description>
+  gh api -X POST "repos/$repo/statuses/$sha" -f state="$1" -f context="$context" -f description="$2" >/dev/null 2>&1
+}
+
+# From a pre-push hook the commit isn't on GitHub yet, and GitHub refuses a status on it. Then the
+# pending status is skipped, and a pass is posted from the background once the push lands. A
+# failure stops the push, so it posts nothing.
+# A pending status posted late could land after the final one and replace it.
+on_github=0
+if [ "$status" = 1 ] && gh api "repos/$repo/commits/$sha" --silent >/dev/null 2>&1; then on_github=1; fi
+report() { # report <state> <description>
   [ "$status" = 1 ] || return 0
-  gh api -X POST "repos/$repo/statuses/$sha" -f state="$1" -f context="$context" -f description="$2" >/dev/null 2>&1 ||
-    echo "local-ci: couldn't post the $1 status to $repo (is gh logged in?)" >&2
+  if [ "$on_github" = 1 ]; then
+    post "$1" "$2" || echo "local-ci: couldn't post the $1 status to $repo (is gh logged in?)" >&2
+    return 0
+  fi
+  # A failure stops the push, so that commit never arrives, and there's nothing to post on.
+  [ "$1" = success ] || return 0
+  echo "local-ci: posting the $1 status once ${sha:0:12} reaches $repo"
+  (
+    for _ in $(seq 1 60); do
+      sleep 5
+      post "$1" "$2" && exit 0
+    done
+    echo "$(date): gave up posting $1 to $repo at $sha" >>"$log_dir/status-errors.log"
+  ) </dev/null >/dev/null 2>&1 &
+  disown || true
 }
 
 host=$(hostname -s 2>/dev/null || hostname)
-post pending "make $target running on $host"
+report pending "make $target running on $host"
 echo "local-ci: make $target at ${sha:0:12} (log: $log)"
 start=$SECONDS
 set +e
@@ -63,10 +89,10 @@ code=${PIPESTATUS[0]}
 set -e
 took=$((SECONDS - start))
 if [ "$code" = 0 ]; then
-  post success "make $target passed on $host in ${took}s"
+  report success "make $target passed on $host in ${took}s"
   echo "local-ci: make $target passed in ${took}s"
 else
-  post failure "make $target failed on $host after ${took}s"
+  report failure "make $target failed on $host after ${took}s"
   echo "local-ci: make $target failed after ${took}s. Log: $log" >&2
   exit 1
 fi
