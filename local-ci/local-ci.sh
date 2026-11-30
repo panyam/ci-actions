@@ -11,6 +11,9 @@
 # in the background, once the push lands. --no-status, or LOCAL_CI_NO_STATUS=1, skips the statuses. The log goes to
 # ${XDG_CACHE_HOME:-~/.cache}/local-ci/<owner_repo>/<sha>.log.
 #
+# After a pass with the default branch (origin/HEAD) checked out, it runs unchecked.sh, which
+# lists open PRs with no ci/local status (#30). --no-status skips that too.
+#
 # Exit codes: 0 passed, 1 the target failed, 2 it couldn't start (bad arguments, a dirty tree, or
 # the checkout isn't at <sha>).
 set -euo pipefail
@@ -29,6 +32,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+here=$(cd "$(dirname "$0")" && pwd)
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 head=$(git rev-parse HEAD)
@@ -95,6 +99,11 @@ suffix=${summary:+: $summary}
 if [ "$code" = 0 ]; then
   report success "$(cut -c1-140 <<<"make $target passed on $host in ${took}s$suffix")"
   echo "local-ci: make $target passed in ${took}s$suffix"
+  default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  branch=$(git symbolic-ref -q --short HEAD 2>/dev/null || true)
+  if [ "$status" = 1 ] && [ -n "$branch" ] && [ "origin/$branch" = "$default" ]; then
+    "$here/unchecked.sh" --context "$context" "$repo" || true
+  fi
 else
   report failure "$(cut -c1-140 <<<"make $target failed on $host after ${took}s$suffix")"
   echo "local-ci: make $target failed after ${took}s. Log: $log" >&2
