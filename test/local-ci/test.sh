@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Tests local-ci/: local-ci.sh, ci-mode.sh and pre-push, in throwaway git repos. Nothing here
+# talks to GitHub: local-ci.sh runs with --no-status, ci-mode.sh with --dry-run, and pre-push
+# reads CI_MODE from the environment.
+set -uo pipefail
+here=$(cd "$(dirname "$0")/../../local-ci" && pwd)
+fails=0
+check() { # check <name> <want exit> <command...>
+  local name=$1 want=$2; shift 2
+  local out got
+  out=$("$@" 2>&1); got=$?
+  if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: exit $got, want $want"; echo "$out" | sed 's/^/     /'; fails=$((fails + 1)); fi
+  LAST_OUT=$out
+}
+contains() { # contains <name> <text>
+  if grep -qF -- "$2" <<<"$LAST_OUT"; then echo "ok   $1"; else echo "FAIL $1: output lacks '$2'"; echo "$LAST_OUT" | sed 's/^/     /'; fails=$((fails + 1)); fi
+}
+
+repo() { # repo <Makefile body>: a fresh repo with one commit, printed as its path
+  local d; d=$(mktemp -d)
+  git -C "$d" init -q -b main
+  git -C "$d" config user.email t@example.com; git -C "$d" config user.name t
+  printf '%b' "$1" >"$d/Makefile"
+  git -C "$d" add Makefile; git -C "$d" commit -qm init
+  echo "$d"
+}
+export XDG_CACHE_HOME; XDG_CACHE_HOME=$(mktemp -d)
+zero=0000000000000000000000000000000000000000
+
+pass=$(repo 'ci:\n\t@echo ran-ci\n')
+fail=$(repo 'ci:\n\t@echo broke; exit 3\n')
+other=$(repo 'check:\n\t@echo ran-check\n')
+pre=$(repo 'ci:\n\t@echo ran-ci\nprepush:\n\t@echo ran-prepush\n')
+none=$(repo 'build:\n\t@true\n')
+
+# local-ci.sh
+check "local-ci passes when make ci passes" 0 bash -c "cd $pass && $here/local-ci.sh --no-status"
+contains "local-ci shows make's output" "ran-ci"
+check "local-ci keeps the log" 0 bash -c "ls $XDG_CACHE_HOME/local-ci/*/$(git -C "$pass" rev-parse HEAD).log"
+check "local-ci fails when make ci fails" 1 bash -c "cd $fail && $here/local-ci.sh --no-status"
+contains "local-ci names the failing target" "make ci failed"
+check "local-ci runs another target" 0 bash -c "cd $other && $here/local-ci.sh --no-status --target check"
+contains "local-ci ran the target" "ran-check"
+echo dirty >>"$pass/Makefile"
+check "local-ci refuses uncommitted changes" 2 bash -c "cd $pass && $here/local-ci.sh --no-status"
+contains "local-ci says why it refused" "uncommitted"
+git -C "$pass" checkout -q -- Makefile
+check "local-ci refuses a commit that isn't HEAD" 2 bash -c "cd $pass && $here/local-ci.sh --no-status --sha $zero"
+
+# ci-mode.sh
+check "ci-mode local sets the variable" 0 "$here/ci-mode.sh" --dry-run local panyam/a panyam/b
+contains "ci-mode names each repo" "gh variable set CI_MODE --body local -R panyam/b"
+check "ci-mode github deletes the variable" 0 "$here/ci-mode.sh" --dry-run github panyam/a
+contains "ci-mode github deletes it" "gh variable delete CI_MODE -R panyam/a"
+check "ci-mode refuses an unknown mode" 2 "$here/ci-mode.sh" --dry-run sideways panyam/a
+
+# pre-push: git passes "<local ref> <local sha> <remote ref> <remote sha>" on stdin.
+push() { # push <repo> <mode> <ref> [sha]
+  local d=$1 mode=$2 ref=$3 sha=${4:-$(git -C "$1" rev-parse HEAD)}
+  (cd "$d" && echo "$ref $sha refs/heads/x $zero" | CI_MODE=$mode LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
+}
+check "pre-push runs local-ci in local mode" 0 push "$pre" local refs/heads/main
+contains "pre-push ran make ci" "ran-ci"
+check "pre-push runs make prepush in github mode" 0 push "$pre" github refs/heads/main
+contains "pre-push ran make prepush" "ran-prepush"
+check "pre-push does nothing without a prepush target" 0 push "$none" github refs/heads/main
+check "pre-push stops a push when local ci fails" 1 push "$fail" local refs/heads/main
+check "pre-push skips a branch delete" 0 push "$fail" local refs/heads/main "$zero"
+check "pre-push skips a tag" 0 push "$fail" local refs/tags/v1
+check "pre-push skips pr-assets branches" 0 push "$fail" local refs/heads/pr-assets/12
+
+[ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
