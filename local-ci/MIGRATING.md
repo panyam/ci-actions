@@ -44,6 +44,13 @@ ci-go:
 - A command the workflow runs to set up the checkout, like cloning a sibling repo, belongs in the
   repo's `make deps`, and `ci-<group>` calls it. That's where notation's two runs had drifted.
 
+- Have `make ci` print one `local-ci-summary: <text>` line at the end, such as
+  `local-ci-summary: 214 Go tests, 189 exercise checks, 11 pending`. `local-ci` puts it in the
+  `ci/local` status. Write the same line to `$GITHUB_STEP_SUMMARY` when it's set, so GitHub's job
+  summary shows it too, and a gap between the two runs shows on the PR. Go's `go test` emits
+  JSON under `GOFLAGS=-json`, so a script can count `"Action":"pass"` events with a `"Test"` field
+  without repeating the package list.
+
 Check: `make ci` passes on a clean checkout, and `git status` is clean afterwards.
 
 ## 3. Shrink the workflows to setup and one make call
@@ -86,7 +93,28 @@ another Node or pnpm major, or Go minor, than the machine has. GitHub-only workf
 Check: plant a stray step (`run: go test ./...`) in a workflow, and the group fails. Take it out,
 and the group passes.
 
-## 5. Install the pre-push hook
+## 5. Check that nothing was dropped
+
+Run the parity check against the commit before the migration started:
+
+```bash
+scripts/local-ci parity <base-ref>
+```
+
+For every `run:` command the workflows had at `<base-ref>`, it looks for the same command in the
+Makefiles and `scripts/`, leaving out comments and echo lines. A command that moved under another
+name, or was dropped on purpose, goes in `local-ci/parity.txt` with where it went:
+
+```text
+# old command -> where it went, or why it's gone
+make testds -> scripts/ci.sh datastore-tests, on its own emulator
+```
+
+Check: it exits 0, and each `listed` line's reason is true. Paste its output in the migration PR.
+It matches text, so a `found` only says the command is still written somewhere make ci reaches.
+Read the `found` lines too.
+
+## 6. Install the pre-push hook
 
 ```bash
 mkdir -p scripts/hooks
@@ -100,7 +128,7 @@ the Makefile has one, for checks the repo always runs locally, and does nothing 
 
 Check: push a branch. Nothing extra runs while `CI_MODE` is unset, apart from `make prepush`.
 
-## 6. Try local mode, then decide which mode the repo stays in
+## 7. Try local mode, then decide which mode the repo stays in
 
 ```bash
 scripts/local-ci ci-mode local      # this repo's jobs skip
@@ -119,7 +147,7 @@ Which mode the repo stays in is the owner's call. A public repo runs GitHub's jo
 usually goes back to `github`, and the check keeps the two from drifting. A private repo may stay
 on `local`.
 
-## 7. Write it down
+## 8. Write it down
 
 Add a line to the repo's CLAUDE.md or README: where CI lives (`make ci`, the groups), that
 workflows only set up tools and call `make ci-<group>`, and that `make hooks` installs the hook.

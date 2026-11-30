@@ -203,6 +203,7 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
 **The commands:**
 - `check-workflows [--dir .github/workflows]` fails when a workflow step runs anything but `make ci` or `make ci-<group>`, or sets up another Node or pnpm major, or Go minor, than this machine has. A workflow whose first lines say `# local-ci: github-only` is skipped. That's for publishing, Pages, scorecard and vulncheck workflows, which need GitHub's OIDC token or APIs. A repo runs it from one of its `ci-*` groups.
 - `ci-mode [local|github] [owner/repo...]` sets each repo's `CI_MODE` variable, so its jobs skip and the hook runs CI instead, or deletes it, which puts the jobs back. With no mode, it prints each repo's mode. With no repos, it uses the current one.
+- `parity <base-ref> [--allow local-ci/parity.txt]` checks a migration dropped nothing (#28). For every `run:` command in the workflows at `<base-ref>`, the commit before the migration, it looks for the same command in the Makefiles and `scripts/`, leaving out comments and echo lines. A `make <target>` also counts when a ci target lists `<target>` as a prerequisite. A command it can't find has to be in the allow file as `<command> -> <where it went or why it's gone>`. It skips workflows the current tree marks `github-only`, and exits 1 on any command it can't account for.
 - `pre-push`, the hook:
   - With `CI_MODE=local`, it runs `local-ci` on the commit being pushed, and a failure stops the push. Otherwise it runs `make prepush` if the Makefile has that target.
   - It skips branch deletes, tags and `pr-assets/*` branches. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
@@ -212,6 +213,7 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
   - It posts a `ci/local` commit status with `gh api`: pending, then success or failure. A PR shows it like any other check, and branch protection can require it. `--no-status` or `LOCAL_CI_NO_STATUS=1` skips the statuses.
   - From the pre-push hook, the commit isn't on GitHub yet, and GitHub refuses a status on it. So it skips the pending status, and posts a pass from the background once the push lands. A failure stops the push and posts nothing.
   - A merge commit GitHub makes gets no status from any hook. In local mode, run `local-ci` on the default branch after a merge.
+  - When `make` prints a `local-ci-summary: <text>` line, such as a test count, the status description carries it. A repo's `ci.sh` writes the same line to GitHub's job summary, so the two runs can be compared on the PR.
   - The log goes to `~/.cache/local-ci/<owner_repo>/<sha>.log`. It exits 0 on a pass, 1 when the target fails, and 2 when it can't start.
 
 The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives every command in throwaway repos.

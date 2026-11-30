@@ -88,11 +88,15 @@ make "$target" 2>&1 | tee "$log"
 code=${PIPESTATUS[0]}
 set -e
 took=$((SECONDS - start))
+# A `local-ci-summary: <text>` line from make, such as a test count, goes into the status, so a
+# PR can compare it with the same line in GitHub's job summary.
+summary=$(grep -E '^local-ci-summary: ' "$log" | tail -1 | sed 's/^local-ci-summary: //' || true)
+suffix=${summary:+: $summary}
 if [ "$code" = 0 ]; then
-  report success "make $target passed on $host in ${took}s"
-  echo "local-ci: make $target passed in ${took}s"
+  report success "$(cut -c1-140 <<<"make $target passed on $host in ${took}s$suffix")"
+  echo "local-ci: make $target passed in ${took}s$suffix"
 else
-  report failure "make $target failed on $host after ${took}s"
+  report failure "$(cut -c1-140 <<<"make $target failed on $host after ${took}s$suffix")"
   echo "local-ci: make $target failed after ${took}s. Log: $log" >&2
   exit 1
 fi
