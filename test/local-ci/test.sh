@@ -195,13 +195,15 @@ contains "the shim says how to set origin/HEAD" "git remote set-head origin -a"
 git -C "$clone" remote set-head origin main
 
 # unchecked.sh, against a fake gh. CI_MODE turned local at 01:25. PR 382 merged after that with
-# only skipped check runs, as notation's did. 300 merged before it, and 400 has ci/local.
+# only skipped check runs, as notation's did. 300 merged before it, and 400 has ci/local. 383's
+# head has nothing, but its merge commit has ci/local.
 fake=$(mktemp -d)
 cat >"$fake/prs.json" <<'JSON'
 [
   {"number":401,"headRefOid":"1111111aaaa","title":"open, untested","mergedAt":null,"statusCheckRollup":[]},
   {"number":400,"headRefOid":"2222222bbbb","title":"open, tested","mergedAt":null,"statusCheckRollup":[{"context":"ci/local","state":"SUCCESS"}]},
-  {"number":382,"headRefOid":"ab86f039ec9d","title":"merged untested","mergedAt":"2026-11-30T05:40:00Z","statusCheckRollup":[{"name":"test","conclusion":"SKIPPED"},{"name":"build","conclusion":"SKIPPED"}]},
+  {"number":382,"headRefOid":"ab86f039ec9d","title":"merged untested","mergedAt":"2026-11-30T05:40:00Z","mergeCommit":{"oid":"82edda0aaaa"},"statusCheckRollup":[{"name":"test","conclusion":"SKIPPED"},{"name":"build","conclusion":"SKIPPED"}]},
+  {"number":383,"headRefOid":"4444444dddd","title":"merge commit tested","mergedAt":"2026-11-30T06:00:00Z","mergeCommit":{"oid":"5555555eeee"},"statusCheckRollup":[]},
   {"number":300,"headRefOid":"3333333cccc","title":"merged before local mode","mergedAt":"2026-11-29T10:00:00Z","statusCheckRollup":[]}
 ]
 JSON
@@ -217,6 +219,8 @@ case "$*" in
   "pr list"*) f=.
     case "$*" in *"--state open"*) f='map(select(.mergedAt == null))' ;; *"--state merged"*) f='map(select(.mergedAt != null))' ;; esac
     jq "$f" "$(dirname "$0")/prs.json" | jq -r "$q" ;;
+  "api repos/"*"/commits/5555555eeee/status"*) echo '{"statuses":[{"context":"ci/local","state":"success"}]}' | jq -r "$q" ;;
+  "api repos/"*"/commits/"*"/status"*) echo '{"statuses":[]}' | jq -r "$q" ;;
   "repo view"*) echo panyam/fake ;;
   *) exit 0 ;;
 esac
@@ -230,6 +234,7 @@ lacks "unchecked lists only open PRs by default" "#382"
 check "unchecked --state merged lists merged PRs" 1 withgh env FAKE_MODE=local "$here/unchecked.sh" --state merged panyam/fake
 contains "unchecked lists notation#382's shape" "#382 ab86f03 merged untested"
 lacks "unchecked leaves out PRs merged before local mode" "#300"
+lacks "unchecked leaves out a PR whose merge commit has ci/local" "#383"
 check "unchecked passes in github mode" 0 withgh "$here/unchecked.sh" panyam/fake
 contains "unchecked names the mode" "CI_MODE is github"
 check "unchecked refuses an unknown state" 2 withgh "$here/unchecked.sh" --state closed panyam/fake

@@ -5,7 +5,8 @@
 #   unchecked.sh [--state open] [--context ci/local] [owner/repo]
 #
 # --state is open (the default), merged or all. `--state merged` finds PRs that merged untested.
-# It leaves out PRs that merged before CI_MODE last changed, since GitHub ran their jobs.
+# It leaves out PRs that merged before CI_MODE last changed, since GitHub ran their jobs, and
+# merged PRs whose merge commit has the status.
 # With no repo it uses the current one. Each line is `#<number> <short sha> <title>`. A pass from
 # the pre-push hook lands a few seconds after the push, so a PR pushed moments ago can show here.
 #
@@ -31,11 +32,24 @@ if [ "$mode" != local ]; then
   exit 0
 fi
 
-# statusCheckRollup holds both check runs (.name) and commit statuses (.context).
-list=$(gh pr list -R "$repo" --state "$state" --limit 200 --json number,headRefOid,title,mergedAt,statusCheckRollup \
+# statusCheckRollup holds both check runs (.name) and commit statuses (.context), for the head
+# commit only. A merged PR also counts as checked when its merge commit has the status, since a
+# branch from before local-ci has no `make ci` to run on its head.
+candidates=$(gh pr list -R "$repo" --state "$state" --limit 200 \
+  --json number,headRefOid,title,mergedAt,mergeCommit,statusCheckRollup \
   -q ".[] | select((.mergedAt // \"9999\") >= \"$since\")
          | select([.statusCheckRollup[]? | .context // empty] | index(\"$context\") | not)
-         | \"#\(.number) \(.headRefOid[0:7]) \(.title)\"")
+         | \"\(.mergeCommit.oid // \"-\") #\(.number) \(.headRefOid[0:7]) \(.title)\"")
+list=""
+while read -r merge line; do
+  [ -n "$merge" ] || continue
+  if [ "$merge" != - ]; then
+    n=$(gh api "repos/$repo/commits/$merge/status" -q "[.statuses[] | select(.context == \"$context\")] | length" 2>/dev/null) || n=0
+    [ "$n" = 0 ] || continue
+  fi
+  list+="$line"$'\n'
+done <<<"$candidates"
+list=${list%$'\n'}
 if [ -z "$list" ]; then
   echo "unchecked: every $state PR in $repo has a $context status."
   exit 0
