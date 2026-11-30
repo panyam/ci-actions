@@ -33,6 +33,14 @@ a reusable workflow under `.github/workflows/`. README.md documents every action
   job green with the action's report-only input.
 - A post step can be checked mid-job by running `node <action>/post.js` with `STATE_<name>` set.
   The real post step runs again at job end, so it must be idempotent.
+- local-ci scripts that call `gh` are tested offline with the fake `gh` in
+  `test/local-ci/test.sh`, put first on `PATH`. It hands `-q` filters to the real `jq`.
+
+## Shell
+
+- On an error such as a 404, `gh api` prints the error body to stdout. Write
+  `v=$(gh api ... -q .x 2>/dev/null) || v=default`, not `$(gh api ... || echo default)`. That form
+  gets the body plus the default (#31).
 
 ## Releases
 
