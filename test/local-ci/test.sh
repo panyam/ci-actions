@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests local-ci/: local-ci.sh, ci-mode.sh and pre-push, in throwaway git repos. Nothing here
-# talks to GitHub: local-ci.sh runs with --no-status, ci-mode.sh with --dry-run, and pre-push
-# reads CI_MODE from the environment.
+# Tests local-ci/ in throwaway git repos. Nothing here talks to GitHub: local-ci.sh runs with
+# --no-status, ci-mode.sh with --dry-run, and pre-push reads CI_MODE from the environment. The
+# unchecked tests put a fake gh first on PATH.
 set -uo pipefail
 here=$(cd "$(dirname "$0")/../../local-ci" && pwd)
 fails=0
@@ -14,6 +14,9 @@ check() { # check <name> <want exit> <command...>
 }
 contains() { # contains <name> <text>
   if grep -qF -- "$2" <<<"$LAST_OUT"; then echo "ok   $1"; else echo "FAIL $1: output lacks '$2'"; echo "$LAST_OUT" | sed 's/^/     /'; fails=$((fails + 1)); fi
+}
+lacks() { # lacks <name> <text>
+  if ! grep -qF -- "$2" <<<"$LAST_OUT"; then echo "ok   $1"; else echo "FAIL $1: output has '$2'"; echo "$LAST_OUT" | sed 's/^/     /'; fails=$((fails + 1)); fi
 }
 
 repo() { # repo <Makefile body>: a fresh repo with one commit, printed as its path
@@ -133,5 +136,111 @@ check "local-ci reports the summary" 0 bash -c "cd $sum && $here/local-ci.sh --n
 contains "local-ci shows the summary" "passed in"
 contains "local-ci includes the count" "s: 3 Go tests"
 check "bootstrap runs parity" 0 bash -c "cd $par && LOCAL_CI_HOME=$(dirname "$here") $here/bootstrap parity $base"
+
+# pre-push: a branch with no `make ci` predates the move to local-ci (#30).
+check "pre-push stops a branch with no make ci" 1 push "$none" local refs/heads/main
+contains "pre-push says to merge the default branch" "Merge the default branch"
+
+# install-hook.sh
+ih=$(repo 'ci:\n\t@true\n')
+git -C "$ih" config core.hooksPath scripts/hooks
+check "install-hook writes the shim" 0 bash -c "cd $ih && $here/install-hook.sh"
+check "install-hook unsets core.hooksPath" 1 git -C "$ih" config --get core.hooksPath
+check "install-hook's shim is executable" 0 test -x "$ih/.git/hooks/pre-push"
+before=$(cat "$ih/.git/hooks/pre-push")
+check "install-hook runs again" 0 bash -c "cd $ih && $here/install-hook.sh"
+check "install-hook's second run changes nothing" 0 test "$before" = "$(cat "$ih/.git/hooks/pre-push")"
+printf '#!/bin/sh\necho mine\n' >"$ih/.git/hooks/pre-push"
+check "install-hook keeps a hook it didn't write" 2 bash -c "cd $ih && $here/install-hook.sh"
+contains "install-hook names --force" "--force"
+check "install-hook --force replaces it" 0 bash -c "cd $ih && $here/install-hook.sh --force"
+git -C "$ih" config core.hooksPath .husky
+check "install-hook refuses another core.hooksPath" 2 bash -c "cd $ih && $here/install-hook.sh"
+contains "install-hook names the hooks path" ".husky"
+
+# The shim, through real pushes to a bare origin. main's first commit is from before the move:
+# no make ci, and an old scripts/hooks/pre-push that lets everything through. Its second commit
+# moves onto local-ci, with scripts/local-ci pointed at this checkout by LOCAL_CI_HOME.
+origin=$(mktemp -d); git -C "$origin" init -q --bare -b main
+seed=$(mktemp -d); git -C "$seed" init -q -b main
+git -C "$seed" config user.email t@example.com; git -C "$seed" config user.name t
+mkdir -p "$seed/scripts/hooks"
+printf '#!/bin/sh\necho old-hook\n' >"$seed/scripts/hooks/pre-push"; chmod +x "$seed/scripts/hooks/pre-push"
+printf '%b' 'build:\n\t@true\n' >"$seed/Makefile"
+git -C "$seed" add -A; git -C "$seed" commit -qm before
+printf '%b' 'ci:\n\t@echo ran-ci\n' >"$seed/Makefile"
+cp "$here/bootstrap" "$seed/scripts/local-ci"
+git -C "$seed" add -A; git -C "$seed" commit -qm migrate
+git -C "$seed" push -q "$origin" main
+clone=$(mktemp -d); git clone -q "$origin" "$clone"
+git -C "$clone" config user.email t@example.com; git -C "$clone" config user.name t
+git -C "$clone" config core.hooksPath scripts/hooks
+gpush() { # gpush <branch>: commit on <branch> and push it, in local mode
+  (cd "$clone" && git checkout -q "$1" && git commit -q --allow-empty -m "on $1" &&
+    CI_MODE=local LOCAL_CI_NO_STATUS=1 LOCAL_CI_HOME=$(dirname "$here") git push -q origin "$1")
+}
+git -C "$clone" branch -q old main~1
+git -C "$clone" branch -q new main
+check "an old branch's own hook lets the push through" 0 gpush old
+contains "the old branch ran its own hook" "old-hook"
+check "install-hook installs in the clone" 0 bash -c "cd $clone && $here/install-hook.sh"
+check "the shim stops a push from an old branch" 1 gpush old
+contains "the shim says to merge the default branch" "Merge the default branch"
+lacks "the old branch's own hook didn't run" "old-hook"
+check "the shim runs make ci on a new branch" 0 gpush new
+contains "the shim ran the new branch's make ci" "ran-ci"
+git -C "$clone" remote set-head origin -d
+check "the shim needs origin/HEAD" 1 gpush new
+contains "the shim says how to set origin/HEAD" "git remote set-head origin -a"
+git -C "$clone" remote set-head origin main
+
+# unchecked.sh, against a fake gh. CI_MODE turned local at 01:25. PR 382 merged after that with
+# only skipped check runs, as notation's did. 300 merged before it, and 400 has ci/local.
+fake=$(mktemp -d)
+cat >"$fake/prs.json" <<'JSON'
+[
+  {"number":401,"headRefOid":"1111111aaaa","title":"open, untested","mergedAt":null,"statusCheckRollup":[]},
+  {"number":400,"headRefOid":"2222222bbbb","title":"open, tested","mergedAt":null,"statusCheckRollup":[{"context":"ci/local","state":"SUCCESS"}]},
+  {"number":382,"headRefOid":"ab86f039ec9d","title":"merged untested","mergedAt":"2026-11-30T05:40:00Z","statusCheckRollup":[{"name":"test","conclusion":"SKIPPED"},{"name":"build","conclusion":"SKIPPED"}]},
+  {"number":300,"headRefOid":"3333333cccc","title":"merged before local mode","mergedAt":"2026-11-29T10:00:00Z","statusCheckRollup":[]}
+]
+JSON
+cat >"$fake/gh" <<'SH'
+#!/usr/bin/env bash
+# A stand-in for gh. FAKE_MODE is the repo's CI_MODE, unset for none. -q filters go to jq.
+q=""; args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = -q ] && q=${args[i + 1]}; done
+case "$*" in
+  "api repos/"*"/actions/variables/CI_MODE"*)
+    [ -n "${FAKE_MODE:-}" ] || { echo '{"message":"Not Found","status":"404"}'; exit 1; }
+    echo "{\"value\":\"$FAKE_MODE\",\"updated_at\":\"2026-11-30T01:25:24Z\"}" | jq -r "$q" ;;
+  "pr list"*) f=.
+    case "$*" in *"--state open"*) f='map(select(.mergedAt == null))' ;; *"--state merged"*) f='map(select(.mergedAt != null))' ;; esac
+    jq "$f" "$(dirname "$0")/prs.json" | jq -r "$q" ;;
+  "repo view"*) echo panyam/fake ;;
+  *) exit 0 ;;
+esac
+SH
+chmod +x "$fake/gh"
+withgh() { PATH="$fake:$PATH" "$@"; }
+check "unchecked lists open PRs with no ci/local" 1 withgh env FAKE_MODE=local "$here/unchecked.sh" panyam/fake
+contains "unchecked lists the untested PR" "#401 1111111 open, untested"
+lacks "unchecked leaves out a PR with ci/local" "#400"
+lacks "unchecked lists only open PRs by default" "#382"
+check "unchecked --state merged lists merged PRs" 1 withgh env FAKE_MODE=local "$here/unchecked.sh" --state merged panyam/fake
+contains "unchecked lists notation#382's shape" "#382 ab86f03 merged untested"
+lacks "unchecked leaves out PRs merged before local mode" "#300"
+check "unchecked passes in github mode" 0 withgh "$here/unchecked.sh" panyam/fake
+contains "unchecked names the mode" "CI_MODE is github"
+check "unchecked refuses an unknown state" 2 withgh "$here/unchecked.sh" --state closed panyam/fake
+check "ci-mode prints github when the variable is missing" 0 withgh "$here/ci-mode.sh" panyam/fake
+contains "ci-mode prints only the mode" "panyam/fake: github"
+lacks "ci-mode hides gh's 404 body" "Not Found"
+
+# local-ci.sh prints the unchecked list after a pass on the default branch, and nowhere else.
+check "local-ci on the default branch runs unchecked" 0 bash -c "cd $clone && git checkout -q main && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"
+contains "local-ci lists the untested PR" "#401"
+check "local-ci on another branch skips unchecked" 0 bash -c "cd $clone && git checkout -q new && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"
+lacks "local-ci on another branch lists nothing" "#401"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

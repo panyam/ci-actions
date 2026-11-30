@@ -21,7 +21,7 @@ for r in "${repos[@]}"; do
     local) run gh variable set CI_MODE --body local -R "$r" ;;
     github) run gh variable delete CI_MODE -R "$r" 2>/dev/null || true ;;
     "")
-      current=$(gh api "repos/$r/actions/variables/CI_MODE" -q .value 2>/dev/null || echo github)
+      current=$(gh api "repos/$r/actions/variables/CI_MODE" -q .value 2>/dev/null) || current=github
       echo "$r: $current"
       ;;
   esac

@@ -116,15 +116,21 @@ Read the `found` lines too.
 
 ## 6. Install the pre-push hook
 
-```bash
-mkdir -p scripts/hooks
-printf '#!/usr/bin/env bash\nexec "$(git rev-parse --show-toplevel)/scripts/local-ci" pre-push "$@"\n' >scripts/hooks/pre-push
-chmod +x scripts/hooks/pre-push
+Add a `hooks` target, and run it once per clone:
+
+```make
+hooks:
+	scripts/local-ci install-hook
 ```
 
-Add a `hooks` target that runs `git config core.hooksPath scripts/hooks`, and run it once per
-clone. With `CI_MODE` at `local`, the hook runs `make ci`. Otherwise it runs `make prepush` if
-the Makefile has one, for checks the repo always runs locally, and does nothing if it doesn't.
+It writes a pre-push hook into the clone's `.git/hooks`, and unsets `core.hooksPath` if an older
+`hooks` target set it to `scripts/hooks`. The hook reads `scripts/local-ci` from the default
+branch (`origin/HEAD`), not from the branch being pushed. A branch cut before the migration has
+no `make ci`, so in local mode its push fails and says to merge the default branch. Before this,
+the hook lived in the tree. panyam/notation#382's branch ran its own old copy, and the PR merged
+with no CI at all (#30). With `CI_MODE` at `local`, the hook runs `make ci`. Otherwise it runs
+`make prepush` if the Makefile has one, for checks the repo always runs locally, and does nothing
+if it doesn't.
 
 Check: push a branch. Nothing extra runs while `CI_MODE` is unset, apart from `make prepush`.
 
@@ -141,7 +147,8 @@ Check: after the push, the PR shows the GitHub jobs as skipped and `ci/local` as
 
 In local mode, GitHub's merge button makes a merge commit that no hook ever saw, so it has no
 `ci/local` status. After a merge, update the default branch and run `scripts/local-ci local-ci`
-there. It runs `make ci` on the merge commit and posts the status.
+there. It runs `make ci` on the merge commit and posts the status. Then it lists open PRs with no
+`ci/local` status. `scripts/local-ci unchecked --state merged` lists merged ones.
 
 Which mode the repo stays in is the owner's call. A public repo runs GitHub's jobs free, so it
 usually goes back to `github`, and the check keeps the two from drifting. A private repo may stay

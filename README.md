@@ -198,21 +198,22 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
 **In the repo:**
 - `make ci` runs everything CI runs, as `ci-<group>` targets. Each workflow job sets up tools, then runs one `make ci-<group>`, and carries `if: vars.CI_MODE != 'local'`.
 - `scripts/local-ci` is a copy of [`local-ci/bootstrap`](local-ci/bootstrap), with `rev` set to a ci-actions commit. `scripts/local-ci <command>` fetches that commit into `~/.cache` once, then runs it. It's the repo's only pin.
-- `scripts/hooks/pre-push` runs `scripts/local-ci pre-push`. `git config core.hooksPath scripts/hooks` installs it, once per clone.
+- `install-hook [--force]` writes a pre-push hook into the clone's `.git/hooks` and unsets `core.hooksPath` (#30). A repo's `make hooks` runs it once per clone. The hook runs `scripts/local-ci pre-push` as the default branch (`origin/HEAD`) has it, so a branch cut before the migration can't run an old copy of its own. It refuses when `core.hooksPath` points anywhere but `scripts/hooks`, and won't replace a hook it didn't write without `--force`.
+- `unchecked [--state open|merged|all] [owner/repo]` lists PRs whose head commit has no `ci/local` status while `CI_MODE` is `local`. GitHub skipped their jobs, so nothing tested them. It leaves out PRs that merged before `CI_MODE` last changed, and exits 1 when it lists any.
 
 **The commands:**
 - `check-workflows [--dir .github/workflows]` fails when a workflow step runs anything but `make ci` or `make ci-<group>`, or sets up another Node or pnpm major, or Go minor, than this machine has. A workflow whose first lines say `# local-ci: github-only` is skipped. That's for publishing, Pages, scorecard and vulncheck workflows, which need GitHub's OIDC token or APIs. A repo runs it from one of its `ci-*` groups.
 - `ci-mode [local|github] [owner/repo...]` sets each repo's `CI_MODE` variable, so its jobs skip and the hook runs CI instead, or deletes it, which puts the jobs back. With no mode, it prints each repo's mode. With no repos, it uses the current one.
 - `parity <base-ref> [--allow local-ci/parity.txt]` checks a migration dropped nothing (#28). For every `run:` command in the workflows at `<base-ref>`, the commit before the migration, it looks for the same command in the Makefiles and `scripts/`, leaving out comments and echo lines. A `make <target>` also counts when a ci target lists `<target>` as a prerequisite. A command it can't find has to be in the allow file as `<command> -> <where it went or why it's gone>`. It skips workflows the current tree marks `github-only`, and exits 1 on any command it can't account for.
 - `pre-push`, the hook:
-  - With `CI_MODE=local`, it runs `local-ci` on the commit being pushed, and a failure stops the push. Otherwise it runs `make prepush` if the Makefile has that target.
+  - With `CI_MODE=local`, it runs `local-ci` on the commit being pushed, and a failure stops the push. A branch with no `make ci` target fails with a message to merge the default branch. Otherwise it runs `make prepush` if the Makefile has that target.
   - It skips branch deletes, tags and `pr-assets/*` branches. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
   - It unsets git's per-repo variables (`git rev-parse --local-env-vars`) first. Git exports `GIT_DIR` to hooks, and a make target that runs git in another repo, such as a dependency's clone, would otherwise act on this one.
 - `local-ci [--target ci] [--sha <sha>] [--context ci/local] [--no-status]`:
   - It runs `make <target>` in the checkout. The checkout has to be at the commit, with no uncommitted changes to tracked files, so the result is the commit's.
   - It posts a `ci/local` commit status with `gh api`: pending, then success or failure. A PR shows it like any other check, and branch protection can require it. `--no-status` or `LOCAL_CI_NO_STATUS=1` skips the statuses.
   - From the pre-push hook, the commit isn't on GitHub yet, and GitHub refuses a status on it. So it skips the pending status, and posts a pass from the background once the push lands. A failure stops the push and posts nothing.
-  - A merge commit GitHub makes gets no status from any hook. In local mode, run `local-ci` on the default branch after a merge.
+  - A merge commit GitHub makes gets no status from any hook. In local mode, run `local-ci` on the default branch after a merge. After a pass there, it prints `unchecked`'s list.
   - When `make` prints a `local-ci-summary: <text>` line, such as a test count, the status description carries it. A repo's `ci.sh` writes the same line to GitHub's job summary, so the two runs can be compared on the PR.
   - The log goes to `~/.cache/local-ci/<owner_repo>/<sha>.log`. It exits 0 on a pass, 1 when the target fails, and 2 when it can't start.
 
