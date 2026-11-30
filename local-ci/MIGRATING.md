@@ -111,6 +111,10 @@ scripts/local-ci ci-mode github     # the jobs run on GitHub again
 
 Check: after the push, the PR shows the GitHub jobs as skipped and `ci/local` as passed.
 
+In local mode, GitHub's merge button makes a merge commit that no hook ever saw, so it has no
+`ci/local` status. After a merge, update the default branch and run `scripts/local-ci local-ci`
+there. It runs `make ci` on the merge commit and posts the status.
+
 Which mode the repo stays in is the owner's call. A public repo runs GitHub's jobs free, so it
 usually goes back to `github`, and the check keeps the two from drifting. A private repo may stay
 on `local`.

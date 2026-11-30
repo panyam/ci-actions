@@ -211,6 +211,7 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
   - It runs `make <target>` in the checkout. The checkout has to be at the commit, with no uncommitted changes to tracked files, so the result is the commit's.
   - It posts a `ci/local` commit status with `gh api`: pending, then success or failure. A PR shows it like any other check, and branch protection can require it. `--no-status` or `LOCAL_CI_NO_STATUS=1` skips the statuses.
   - From the pre-push hook, the commit isn't on GitHub yet, and GitHub refuses a status on it. So it skips the pending status, and posts a pass from the background once the push lands. A failure stops the push and posts nothing.
+  - A merge commit GitHub makes gets no status from any hook. In local mode, run `local-ci` on the default branch after a merge.
   - The log goes to `~/.cache/local-ci/<owner_repo>/<sha>.log`. It exits 0 on a pass, 1 when the target fails, and 2 when it can't start.
 
 The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives every command in throwaway repos.
