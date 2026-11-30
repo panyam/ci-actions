@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# A pre-push hook (panyam/ci-actions#24). With CI_MODE=local, it runs local-ci.sh on the commit
+# being pushed, and stops the push when it fails. Otherwise it runs the repo's `make prepush` when
+# the Makefile has one, for checks the repo always runs locally. A push that runs no code goes
+# through: deleting a branch, a tag, or a pr-assets/* screenshot branch.
+#
+# CI_MODE comes from the environment if set, else from the repo's CI_MODE variable on GitHub, else
+# it's github. `git push --no-verify` skips the hook. Install it with the snippet in local-ci's
+# README section.
+set -euo pipefail
+# git exports GIT_DIR and friends to hooks. A make target that runs git in another repo, such as a
+# dependency's clone, would then act on this repo instead. A hook runs at the top of the work
+# tree, so git finds this repo without them.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(git rev-parse --show-toplevel)
+
+zero=0000000000000000000000000000000000000000
+shas=()
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+  case "$local_ref" in refs/tags/* | refs/heads/pr-assets/*) continue ;; esac
+  [ "$local_sha" = "$zero" ] && continue
+  shas+=("$local_sha")
+done
+[ ${#shas[@]} -gt 0 ] || exit 0
+
+mode=${CI_MODE:-}
+if [ -z "$mode" ]; then
+  url=$(git remote get-url origin 2>/dev/null || true)
+  repo=$(sed -E 's#^(https?://[^/]+/|git@[^:]+:|ssh://git@[^/]+/)##; s#\.git$##' <<<"$url")
+  mode=$(gh api "repos/$repo/actions/variables/CI_MODE" -q .value 2>/dev/null || echo github)
+fi
+
+if [ "$mode" = local ]; then
+  for sha in $(printf '%s\n' "${shas[@]}" | sort -u); do
+    "$here/local-ci.sh" --sha "$sha" || exit 1
+  done
+elif make -C "$root" -n prepush >/dev/null 2>&1; then
+  make -C "$root" prepush
+fi

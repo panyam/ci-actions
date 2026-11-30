@@ -1,6 +1,7 @@
 # ci-actions
 
-GitHub Actions shared across panyam's repos. Each top-level folder is one action. `npm-publish` is
+GitHub Actions shared across panyam's repos. Each top-level folder is one action, except
+`local-ci/`, which holds scripts a repo's pre-push hook runs (#24). `npm-publish` is
 a reusable workflow under `.github/workflows/`. README.md documents every action's inputs.
 
 ## Adding an action
