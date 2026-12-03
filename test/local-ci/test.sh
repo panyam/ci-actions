@@ -222,7 +222,8 @@ cat >"$fake/gh" <<'SH'
 #!/usr/bin/env bash
 # A stand-in for gh. FAKE_MODE is the repo's CI_MODE, unset for none. -q filters go to jq.
 # FAKE_AUTO, FAKE_BUDGET and FAKE_MODE_UPDATED fill the other variables. FAKE_LINUX and
-# FAKE_MACOS are this month's minutes, and FAKE_BILLING=404 refuses the billing call.
+# FAKE_MACOS are this month's minutes in the private repo fake. The public repo agni always has
+# 13300 more, which don't count. FAKE_BILLING=404 refuses the billing call.
 # FAKE_ANNOTATION=1 puts the spending-limit annotation on the latest run. FAKE_STICKY=1 gives PR
 # 401 a local-ci comment already, and FAKE_NO_PR=1 hides every PR. FAKE_LOG records calls, and
 # $FAKE_LOG.body the body of each comment.
@@ -245,8 +246,9 @@ case "$*" in
     } | jq -s '{variables: .}' | jq -r "$q" ;;
   "api "*"/settings/billing/usage"*)
     [ "${FAKE_BILLING:-}" != 404 ] || { echo '{"message":"Not Found","status":"404"}'; exit 1; }
-    echo "{\"usageItems\":[{\"product\":\"Actions\",\"sku\":\"Actions Linux\",\"unitType\":\"Minutes\",\"quantity\":${FAKE_LINUX:-0}},
-      {\"product\":\"actions\",\"sku\":\"actions_macos\",\"unitType\":\"minutes\",\"quantity\":${FAKE_MACOS:-0}},
+    echo "{\"usageItems\":[{\"product\":\"Actions\",\"sku\":\"Actions Linux\",\"unitType\":\"Minutes\",\"quantity\":${FAKE_LINUX:-0},\"repositoryName\":\"fake\"},
+      {\"product\":\"actions\",\"sku\":\"Actions Linux\",\"unitType\":\"Minutes\",\"quantity\":13300,\"repositoryName\":\"agni\"},
+      {\"product\":\"actions\",\"sku\":\"actions_macos\",\"unitType\":\"minutes\",\"quantity\":${FAKE_MACOS:-0},\"repositoryName\":\"fake\"},
       {\"product\":\"Packages\",\"sku\":\"Packages storage\",\"unitType\":\"GigabyteHours\",\"quantity\":9999}]}" ;;
   "api users/"*) echo "{\"type\":\"${FAKE_OWNER_TYPE:-User}\"}" | jq -r "$q" ;;
   "api repos/"*"/actions/runs?per_page=1"*) echo '{"workflow_runs":[{"id":7}]}' | jq -r "$q" ;;
@@ -264,6 +266,7 @@ case "$*" in
   "api repos/"*"/commits/5555555eeee/status"*) echo '{"statuses":[{"context":"ci/local","state":"success"}]}' | jq -r "$q" ;;
   "api repos/"*"/commits/"*"/status"*) echo '{"statuses":[]}' | jq -r "$q" ;;
   "repo view"*) echo panyam/fake ;;
+  "repo list"*) printf '%s\n' fake dotfiles ;;
   *) exit 0 ;;
 esac
 SH
@@ -315,6 +318,8 @@ contains "auto runs make prepush once github" "ran-prepush"
 lacks "auto doesn't run make ci in github mode" "ran-ci"
 fresh; check "auto stays github under the budget" 0 apush FAKE_AUTO=1 FAKE_LINUX=1799
 not_called "auto leaves CI_MODE alone" "variable "
+fresh; check "public repos' minutes don't count" 0 withgh env FAKE_LINUX=100 "$here/minutes.sh" panyam/fake
+contains "only the private repo's minutes count" "used 100 of 2000"
 fresh; check "auto counts macOS minutes 10x" 0 apush FAKE_AUTO=1 FAKE_MACOS=180
 called "auto went local on 180 macOS minutes" "variable set CI_MODE --body local"
 fresh; check "auto reads CI_MINUTES_BUDGET" 0 apush FAKE_AUTO=1 FAKE_BUDGET=3000 FAKE_LINUX=2600
