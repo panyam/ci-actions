@@ -83,7 +83,7 @@ for path in $(git ls-tree --name-only "$base" .github/workflows/ 2>/dev/null); d
     cmd=$(norm "$pending$raw"); pending=""
     cmd=$(sed -E 's/^(if|while|until|!) +//; s/; *(then|do)$//' <<<"$cmd")
     case "$cmd" in
-      "" | \#* | then | fi | else | done | do | esac | "{" | "}" | echo* | exit*) continue ;;
+      "" | \#* | then | fi | else | "done" | "do" | "esac" | "{" | "}" | echo* | exit*) continue ;;
     esac
     if grep -qF -- "$cmd" <<<"$corpus"; then
       echo "found  $cmd"

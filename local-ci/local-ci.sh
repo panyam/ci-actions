@@ -19,6 +19,10 @@
 # and older reports drop off. Each push replaces the branch with one commit, so it doesn't grow.
 # LOCAL_CI_NO_REPORT=1 skips the report.
 #
+# When the branch has an open PR, it also puts the report in one comment on that PR, and edits
+# the same comment on each later run, so the PR shows the latest step table without a click (#35).
+# A merge commit has no PR, so it gets only the status link. LOCAL_CI_NO_COMMENT=1 skips it.
+#
 # After a pass with the default branch (origin/HEAD) checked out, it runs unchecked.sh, which
 # lists open PRs with no ci/local status (#30). --no-status skips that too.
 #
@@ -133,6 +137,23 @@ publish_report() {
   done
   return 1
 }
+# sticky_comment <report file>: creates or edits the PR comment that starts with $marker.
+marker="<!-- local-ci report -->"
+sticky_comment() {
+  [ -n "$branch" ] || return 0
+  local pr id body
+  pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number -q '.[0].number // empty' 2>/dev/null) || return 0
+  [ -n "$pr" ] || return 0
+  body="$log_dir/$sha.comment.md"
+  { echo "$marker"; cat "$1"; echo; echo "[Report on ci-reports]($report_url)"; } >"$body"
+  id=$(gh api --paginate "repos/$repo/issues/$pr/comments?per_page=100" \
+    -q ".[] | select(.body | startswith(\"$marker\")) | .id" 2>/dev/null | head -1) || id=""
+  if [ -n "$id" ]; then
+    gh api -X PATCH "repos/$repo/issues/comments/$id" -F body=@"$body" >/dev/null 2>&1
+  else
+    gh api -X POST "repos/$repo/issues/$pr/comments" -F body=@"$body" >/dev/null 2>&1
+  fi || echo "local-ci: couldn't comment on PR #$pr" >&2
+}
 
 # From a pre-push hook the commit isn't on GitHub yet, and GitHub refuses a status on it. Then the
 # pending status is skipped, and a pass is posted from the background once the push lands. A
@@ -179,6 +200,7 @@ if [ "$status" = 1 ] && [ "${LOCAL_CI_NO_REPORT:-}" != 1 ] && { [ "$code" = 0 ] 
   if publish_report "$log_dir/$sha.md" "$result" "$took" "$summary"; then
     report_url="https://github.com/$repo/blob/$reports/$sha.md"
     echo "local-ci: report at $report_url"
+    [ "${LOCAL_CI_NO_COMMENT:-}" = 1 ] || sticky_comment "$log_dir/$sha.md"
   else
     echo "local-ci: couldn't push the report to origin's $reports branch. It's at $log_dir/$sha.md" >&2
   fi

@@ -96,6 +96,9 @@ check "check-workflows passes make ci and make ci-<group>" 0 "$here/check-workfl
 stray=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: go test ./...\n")
 check "check-workflows rejects another command" 1 "$here/check-workflows.sh" --dir "$stray"
 contains "check-workflows names the step" "go test ./..."
+two=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: go test ./...\n      - run: go vet ./...\n")
+check "check-workflows lists every bad step" 1 "$here/check-workflows.sh" --dir "$two"
+check "check-workflows indents the second step too" 0 grep -qE '^  .+ci.yml:5:      - run: go vet' <<<"$LAST_OUT"
 block=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: |\n          make ci-go\n")
 check "check-workflows rejects a run block" 1 "$here/check-workflows.sh" --dir "$block"
 old_node=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 14\n      - run: make ci\n")
@@ -220,11 +223,20 @@ cat >"$fake/gh" <<'SH'
 # A stand-in for gh. FAKE_MODE is the repo's CI_MODE, unset for none. -q filters go to jq.
 # FAKE_AUTO, FAKE_BUDGET and FAKE_MODE_UPDATED fill the other variables. FAKE_LINUX and
 # FAKE_MACOS are this month's minutes, and FAKE_BILLING=404 refuses the billing call.
-# FAKE_ANNOTATION=1 puts the spending-limit annotation on the latest run. FAKE_LOG records calls.
+# FAKE_ANNOTATION=1 puts the spending-limit annotation on the latest run. FAKE_STICKY=1 gives PR
+# 401 a local-ci comment already, and FAKE_NO_PR=1 hides every PR. FAKE_LOG records calls, and
+# $FAKE_LOG.body the body of each comment.
 q=""; args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = -q ] && q=${args[i + 1]}; done
+for ((i = 0; i < ${#args[@]}; i++)); do
+  [ "${args[i]}" = -q ] && q=${args[i + 1]}
+  case "${args[i]}" in body=@*) [ -z "${FAKE_LOG:-}" ] || cat "${args[i]#body=@}" >>"$FAKE_LOG.body" ;; esac
+done
 [ -z "${FAKE_LOG:-}" ] || echo "$*" >>"$FAKE_LOG"
+if [ -n "${FAKE_NO_PR:-}" ] && [ "$1 $2" = "pr list" ]; then echo '[]' | jq -r "$q"; exit 0; fi
 case "$*" in
+  "api --paginate repos/"*"/issues/401/comments"*)
+    if [ -n "${FAKE_STICKY:-}" ]; then echo '[{"id":5,"body":"looks good"},{"id":77,"body":"<!-- local-ci report -->\nold"}]'
+    else echo '[{"id":5,"body":"looks good"}]'; fi | jq -r "$q" ;;
   "api repos/"*"/actions/variables?per_page=100"*)
     {
       [ -z "${FAKE_MODE:-}" ] || echo "{\"name\":\"CI_MODE\",\"value\":\"$FAKE_MODE\",\"updated_at\":\"${FAKE_MODE_UPDATED:-$(date -u +%Y-%m-01T00:00:00Z)}\"}"
@@ -282,7 +294,7 @@ contains "ci-mode prints auto (github) with no CI_MODE" "panyam/fake: auto (gith
 auto=$(repo 'ci:\n\t@echo ran-ci\nprepush:\n\t@echo ran-prepush\n')
 git -C "$auto" remote add origin git@github.com:panyam/fake.git
 calls=$fake/calls
-fresh() { rm -f "$XDG_CACHE_HOME"/local-ci/minutes-* "$XDG_CACHE_HOME"/local-ci/owner-type-*; : >"$calls"; }
+fresh() { rm -f "$XDG_CACHE_HOME"/local-ci/minutes-* "$XDG_CACHE_HOME"/local-ci/owner-type-*; : >"$calls"; : >"$calls.body"; }
 apush() { # apush [VAR=value...]: pushes $auto's HEAD with those fake gh settings
   (cd "$auto" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/x $zero" |
     env -u CI_MODE PATH="$fake:$PATH" FAKE_LOG="$calls" LOCAL_CI_NO_STATUS=1 "$@" "$here/pre-push" origin url)
@@ -348,11 +360,18 @@ contains "the report has the step table" "| go | pass | 12s |"
 contains "the report keeps a step's details" "| web | pass | 30s (221 browser checks) |"
 contains "the report has the summary" "3 Go tests"
 lacks "a passing report has no log tail" "Last 50 lines"
+called "the report goes into a new PR comment" "issues/401/comments -F body=@"
+check "the comment starts with the marker" 0 grep -qF "<!-- local-ci report -->" "$calls.body"
+check "the comment has the step table" 0 grep -qF "| go | pass | 12s |" "$calls.body"
+check "the comment links the report" 0 grep -qF "blob/ci-reports/$rsha.md" "$calls.body"
 check "the checkout stays on its branch" 0 test "$(git -C "$rp" symbolic-ref --short HEAD)" = main
 printf '%b' 'ci:\n\t@echo "ci: go FAIL, 4s"\n\t@echo secret-free-tail; exit 3\n' >"$rp/Makefile"
 git -C "$rp" commit -qam broken
 rsha2=$(git -C "$rp" rev-parse HEAD)
-check "local-ci reports a failure on a pushed commit" 1 bash -c "cd $rp && PATH=$fake:\$PATH $here/local-ci.sh"
+fresh; check "local-ci reports a failure on a pushed commit" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls FAKE_STICKY=1 $here/local-ci.sh"
+called "a later run edits the PR's comment" "-X PATCH repos/"
+called "it edits the comment with the marker" "issues/comments/77 -F body=@"
+not_called "it doesn't add a second comment" "issues/401/comments -F body=@"
 check "the failure report is on ci-reports" 0 git -C "$rorigin" show "ci-reports:$rsha2.md"
 contains "the failure report has the log tail" "secret-free-tail"
 contains "the failure report marks the step" "| go | FAIL | 4s |"
@@ -367,6 +386,11 @@ check "the newer one stays" 0 git -C "$rorigin" cat-file -e "ci-reports:$rsha2.m
 git -C "$rp" commit -q --allow-empty -m quiet
 check "LOCAL_CI_NO_REPORT skips the report" 1 bash -c "cd $rp && PATH=$fake:\$PATH LOCAL_CI_NO_REPORT=1 $here/local-ci.sh"
 check "no report for that commit" 128 git -C "$rorigin" cat-file -e "ci-reports:$(git -C "$rp" rev-parse HEAD).md"
+fresh; check "a branch with no PR" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls FAKE_NO_PR=1 $here/local-ci.sh"
+not_called "gets no comment" "comments"
+fresh; check "LOCAL_CI_NO_COMMENT skips the comment" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls LOCAL_CI_NO_COMMENT=1 $here/local-ci.sh"
+not_called "no comment call" "comments"
+called "but still links the report" "target_url="
 
 # local-ci.sh prints the unchecked list after a pass on the default branch, and nowhere else.
 check "local-ci on the default branch runs unchecked" 0 bash -c "cd $clone && git checkout -q main && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"

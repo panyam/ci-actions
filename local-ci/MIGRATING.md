@@ -151,7 +151,8 @@ there. It runs `make ci` on the merge commit and posts the status. Then it lists
 `ci/local` status. `scripts/local-ci unchecked --state merged` lists merged ones.
 
 Click Details on the `ci/local` check. It opens the run's report on the repo's `ci-reports`
-branch, with a table of the steps.
+branch, with a table of the steps. The PR also gets one comment with the same table, which each
+later push edits.
 
 Which mode the repo stays in is the owner's call. A public repo runs GitHub's jobs free, so it
 usually goes back to `github`, and the check keeps the two from drifting. A private repo has three
