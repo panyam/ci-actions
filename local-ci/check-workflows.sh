@@ -30,7 +30,7 @@ bad=0
 steps=$(grep -nE '^[[:space:]]*(- )?run:' "${files[@]}" /dev/null | grep -vE 'run:[[:space:]]+make ci(-[a-z0-9-]+)?[[:space:]]*$' || true)
 if [ -n "$steps" ]; then
   echo "These workflow steps run something other than make ci-<group>. Move each command into a make ci-<group> target:"
-  echo "$steps" | sed 's/^/  /'
+  echo "  ${steps//$'\n'/$'\n'  }"
   bad=1
 fi
 

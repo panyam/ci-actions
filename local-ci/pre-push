@@ -3,10 +3,11 @@
 # being pushed, and stops the push when it fails. A branch with no `make ci` target fails with a
 # message to merge the default branch (#30). Otherwise it runs the repo's `make prepush` when
 # the Makefile has one, for checks the repo always runs locally. A push that runs no code goes
-# through: deleting a branch, a tag, or a pr-assets/* screenshot branch.
+# through: deleting a branch, a tag, a pr-assets/* screenshot branch, or ci-reports (#33).
 #
 # CI_MODE comes from the environment if set, else from the repo's CI_MODE variable on GitHub, else
-# it's github. `git push --no-verify` skips the hook. `scripts/local-ci install-hook` installs it.
+# it's github. When the repo's CI_AUTO variable is 1, minutes.sh decides first, and the hook sets or
+# deletes CI_MODE to match (#34). `git push --no-verify` skips the hook. `scripts/local-ci install-hook` installs it.
 set -euo pipefail
 # git exports GIT_DIR and friends to hooks. A make target that runs git in another repo, such as a
 # dependency's clone, would then act on this repo instead. A hook runs at the top of the work
@@ -19,7 +20,7 @@ root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
 shas=()
 while read -r local_ref local_sha _remote_ref _remote_sha; do
-  case "$local_ref" in refs/tags/* | refs/heads/pr-assets/*) continue ;; esac
+  case "$local_ref" in refs/tags/* | refs/heads/pr-assets/* | refs/heads/ci-reports) continue ;; esac
   [ "$local_sha" = "$zero" ] && continue
   shas+=("$local_sha")
 done
@@ -29,7 +30,30 @@ mode=${CI_MODE:-}
 if [ -z "$mode" ]; then
   url=$(git remote get-url origin 2>/dev/null || true)
   repo=$(sed -E 's#^(https?://[^/]+/|git@[^:]+:|ssh://git@[^/]+/)##; s#\.git$##' <<<"$url")
-  mode=$(gh api "repos/$repo/actions/variables/CI_MODE" -q .value 2>/dev/null) || mode=github
+  vars=$(gh api "repos/$repo/actions/variables?per_page=100" -q '.variables[] | "\(.name)=\(.value)"' 2>/dev/null) || vars=""
+  mode=$(sed -n 's/^CI_MODE=//p' <<<"$vars")
+  mode=${mode:-github}
+  if grep -qx 'CI_AUTO=1' <<<"$vars"; then
+    want=$("$here/minutes.sh" --quiet "$repo") || want=$mode
+    if [ "$want" != "$mode" ]; then
+      if [ "$want" = local ]; then
+        gh variable set CI_MODE --body local -R "$repo" >/dev/null 2>&1 && moved=1 || moved=0
+      else
+        gh variable delete CI_MODE -R "$repo" >/dev/null 2>&1 && moved=1 || moved=0
+      fi
+      # Without admin on the repo the variable can't change. Running locally is still safe then,
+      # but going back to github would leave the jobs skipped and nothing running CI.
+      if [ "$moved" = 1 ]; then
+        echo "local-ci: auto mode moved $repo from $mode to $want. \`scripts/local-ci minutes\` says why."
+        mode=$want
+      elif [ "$want" = local ]; then
+        echo "local-ci: auto mode wants local, but couldn't set $repo's CI_MODE (it needs admin). This push runs CI locally." >&2
+        mode=local
+      else
+        echo "local-ci: auto mode wants github, but couldn't delete $repo's CI_MODE (it needs admin). This push stays local." >&2
+      fi
+    fi
+  fi
 fi
 
 if [ "$mode" = local ]; then
