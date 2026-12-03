@@ -150,9 +150,28 @@ In local mode, GitHub's merge button makes a merge commit that no hook ever saw,
 there. It runs `make ci` on the merge commit and posts the status. Then it lists open PRs with no
 `ci/local` status. `scripts/local-ci unchecked --state merged` lists merged ones.
 
+Click Details on the `ci/local` check. It opens the run's report on the repo's `ci-reports`
+branch, with a table of the steps.
+
 Which mode the repo stays in is the owner's call. A public repo runs GitHub's jobs free, so it
-usually goes back to `github`, and the check keeps the two from drifting. A private repo may stay
-on `local`.
+usually goes back to `github`, and the check keeps the two from drifting. A private repo has three
+choices:
+
+- `github` while the account has Actions minutes to spare.
+- `local` when you'd rather not spend minutes on it at all.
+- `auto` when the account's minutes run out some months. Each push checks this month's usage and
+  sets `CI_MODE` to `local` at 90% of the budget. Once the minutes reset, a push deletes it again.
+
+```bash
+gh auth refresh -h github.com -s user           # lets auto read your Actions usage
+gh variable set CI_MINUTES_BUDGET --body 3000   # your plan's included minutes; 2000 if unset
+scripts/local-ci ci-mode auto
+scripts/local-ci minutes                        # prints local or github, and why
+```
+
+Without the `user` scope, auto prints a hint once and still works. It switches only after a job
+on GitHub fails to start, and switches back on the 1st of the month. Switching needs admin on the
+repo, since it changes a repo variable. `ci-mode local` or `ci-mode github` turns auto off.
 
 ## 8. Write it down
 

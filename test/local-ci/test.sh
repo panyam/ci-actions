@@ -55,6 +55,13 @@ check "ci-mode local sets the variable" 0 "$here/ci-mode.sh" --dry-run local pan
 contains "ci-mode names each repo" "gh variable set CI_MODE --body local -R panyam/b"
 check "ci-mode github deletes the variable" 0 "$here/ci-mode.sh" --dry-run github panyam/a
 contains "ci-mode github deletes it" "gh variable delete CI_MODE -R panyam/a"
+check "ci-mode auto sets CI_AUTO" 0 "$here/ci-mode.sh" --dry-run auto panyam/a
+contains "ci-mode auto leaves CI_MODE alone" "gh variable set CI_AUTO --body 1 -R panyam/a"
+lacks "ci-mode auto doesn't touch CI_MODE" "CI_MODE"
+check "ci-mode local clears auto" 0 "$here/ci-mode.sh" --dry-run local panyam/a
+contains "ci-mode local deletes CI_AUTO" "gh variable delete CI_AUTO -R panyam/a"
+check "ci-mode github clears auto" 0 "$here/ci-mode.sh" --dry-run github panyam/a
+contains "ci-mode github deletes CI_AUTO" "gh variable delete CI_AUTO -R panyam/a"
 check "ci-mode refuses an unknown mode" 2 "$here/ci-mode.sh" --dry-run sideways panyam/a
 
 # pre-push: git passes "<local ref> <local sha> <remote ref> <remote sha>" on stdin.
@@ -71,6 +78,7 @@ check "pre-push stops a push when local ci fails" 1 push "$fail" local refs/head
 check "pre-push skips a branch delete" 0 push "$fail" local refs/heads/main "$zero"
 check "pre-push skips a tag" 0 push "$fail" local refs/tags/v1
 check "pre-push skips pr-assets branches" 0 push "$fail" local refs/heads/pr-assets/12
+check "pre-push skips the ci-reports branch" 0 push "$fail" local refs/heads/ci-reports
 
 # A hook runs with git's GIT_DIR exported. A make target that runs git in another repo must
 # still see that repo, not the one being pushed.
@@ -210,9 +218,31 @@ JSON
 cat >"$fake/gh" <<'SH'
 #!/usr/bin/env bash
 # A stand-in for gh. FAKE_MODE is the repo's CI_MODE, unset for none. -q filters go to jq.
+# FAKE_AUTO, FAKE_BUDGET and FAKE_MODE_UPDATED fill the other variables. FAKE_LINUX and
+# FAKE_MACOS are this month's minutes, and FAKE_BILLING=404 refuses the billing call.
+# FAKE_ANNOTATION=1 puts the spending-limit annotation on the latest run. FAKE_LOG records calls.
 q=""; args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = -q ] && q=${args[i + 1]}; done
+[ -z "${FAKE_LOG:-}" ] || echo "$*" >>"$FAKE_LOG"
 case "$*" in
+  "api repos/"*"/actions/variables?per_page=100"*)
+    {
+      [ -z "${FAKE_MODE:-}" ] || echo "{\"name\":\"CI_MODE\",\"value\":\"$FAKE_MODE\",\"updated_at\":\"${FAKE_MODE_UPDATED:-$(date -u +%Y-%m-01T00:00:00Z)}\"}"
+      [ -z "${FAKE_AUTO:-}" ] || echo '{"name":"CI_AUTO","value":"1","updated_at":"2026-11-01T00:00:00Z"}'
+      [ -z "${FAKE_BUDGET:-}" ] || echo "{\"name\":\"CI_MINUTES_BUDGET\",\"value\":\"$FAKE_BUDGET\",\"updated_at\":\"2026-11-01T00:00:00Z\"}"
+    } | jq -s '{variables: .}' | jq -r "$q" ;;
+  "api "*"/settings/billing/usage"*)
+    [ "${FAKE_BILLING:-}" != 404 ] || { echo '{"message":"Not Found","status":"404"}'; exit 1; }
+    echo "{\"usageItems\":[{\"product\":\"Actions\",\"sku\":\"Actions Linux\",\"unitType\":\"Minutes\",\"quantity\":${FAKE_LINUX:-0}},
+      {\"product\":\"actions\",\"sku\":\"actions_macos\",\"unitType\":\"minutes\",\"quantity\":${FAKE_MACOS:-0}},
+      {\"product\":\"Packages\",\"sku\":\"Packages storage\",\"unitType\":\"GigabyteHours\",\"quantity\":9999}]}" ;;
+  "api users/"*) echo "{\"type\":\"${FAKE_OWNER_TYPE:-User}\"}" | jq -r "$q" ;;
+  "api repos/"*"/actions/runs?per_page=1"*) echo '{"workflow_runs":[{"id":7}]}' | jq -r "$q" ;;
+  "api repos/"*"/actions/runs/7/jobs"*) echo '{"jobs":[{"check_run_url":"https://api.github.com/repos/panyam/fake/check-runs/9"}]}' | jq -r "$q" ;;
+  "api repos/"*"/check-runs/9/annotations"*)
+    if [ -n "${FAKE_ANNOTATION:-}" ]; then
+      echo '[{"message":"The job was not started because recent account payments have failed or your spending limit needs to be increased."}]' | jq -r "$q"
+    else echo '[]'; fi ;;
   "api repos/"*"/actions/variables/CI_MODE"*)
     [ -n "${FAKE_MODE:-}" ] || { echo '{"message":"Not Found","status":"404"}'; exit 1; }
     echo "{\"value\":\"$FAKE_MODE\",\"updated_at\":\"2026-11-30T01:25:24Z\"}" | jq -r "$q" ;;
@@ -241,6 +271,102 @@ check "unchecked refuses an unknown state" 2 withgh "$here/unchecked.sh" --state
 check "ci-mode prints github when the variable is missing" 0 withgh "$here/ci-mode.sh" panyam/fake
 contains "ci-mode prints only the mode" "panyam/fake: github"
 lacks "ci-mode hides gh's 404 body" "Not Found"
+
+check "ci-mode prints auto with the mode it chose" 0 withgh env FAKE_AUTO=1 FAKE_MODE=local "$here/ci-mode.sh" panyam/fake
+contains "ci-mode prints auto (local)" "panyam/fake: auto (local)"
+check "ci-mode prints auto (github)" 0 withgh env FAKE_AUTO=1 "$here/ci-mode.sh" panyam/fake
+contains "ci-mode prints auto (github) with no CI_MODE" "panyam/fake: auto (github)"
+
+# pre-push in an auto repo (#34). CI_MODE isn't in the environment, so the hook asks the fake gh.
+# fresh clears minutes.sh's cache and the call log.
+auto=$(repo 'ci:\n\t@echo ran-ci\nprepush:\n\t@echo ran-prepush\n')
+git -C "$auto" remote add origin git@github.com:panyam/fake.git
+calls=$fake/calls
+fresh() { rm -f "$XDG_CACHE_HOME"/local-ci/minutes-* "$XDG_CACHE_HOME"/local-ci/owner-type-*; : >"$calls"; }
+apush() { # apush [VAR=value...]: pushes $auto's HEAD with those fake gh settings
+  (cd "$auto" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/x $zero" |
+    env -u CI_MODE PATH="$fake:$PATH" FAKE_LOG="$calls" LOCAL_CI_NO_STATUS=1 "$@" "$here/pre-push" origin url)
+}
+called() { # called <name> <text>: the fake gh saw a call containing <text>
+  if grep -qF -- "$2" "$calls"; then echo "ok   $1"; else echo "FAIL $1: no gh call has '$2'"; sed 's/^/     /' "$calls"; fails=$((fails + 1)); fi
+}
+not_called() {
+  if ! grep -qF -- "$2" "$calls"; then echo "ok   $1"; else echo "FAIL $1: a gh call has '$2'"; sed 's/^/     /' "$calls"; fails=$((fails + 1)); fi
+}
+fresh; check "auto goes local at 90% of the budget" 0 apush FAKE_AUTO=1 FAKE_LINUX=1800
+called "auto sets CI_MODE=local" "variable set CI_MODE --body local -R panyam/fake"
+contains "auto runs make ci once local" "ran-ci"
+contains "auto says it moved" "auto mode moved panyam/fake from github to local"
+fresh; check "auto goes back under the budget" 0 apush FAKE_AUTO=1 FAKE_MODE=local FAKE_LINUX=1200
+called "auto deletes CI_MODE" "variable delete CI_MODE -R panyam/fake"
+contains "auto runs make prepush once github" "ran-prepush"
+lacks "auto doesn't run make ci in github mode" "ran-ci"
+fresh; check "auto stays github under the budget" 0 apush FAKE_AUTO=1 FAKE_LINUX=1799
+not_called "auto leaves CI_MODE alone" "variable "
+fresh; check "auto counts macOS minutes 10x" 0 apush FAKE_AUTO=1 FAKE_MACOS=180
+called "auto went local on 180 macOS minutes" "variable set CI_MODE --body local"
+fresh; check "auto reads CI_MINUTES_BUDGET" 0 apush FAKE_AUTO=1 FAKE_BUDGET=3000 FAKE_LINUX=2600
+not_called "auto stays github under 90% of 3000" "variable "
+fresh; check "auto asks an org's billing" 0 apush FAKE_AUTO=1 FAKE_OWNER_TYPE=Organization
+called "auto calls the organizations endpoint" "api organizations/panyam/settings/billing/usage"
+fresh; check "a repo without CI_AUTO doesn't check minutes" 0 apush FAKE_LINUX=5000
+not_called "no billing call without CI_AUTO" "billing"
+fresh; check "CI_MODE from the environment skips auto" 0 apush FAKE_AUTO=1 FAKE_LINUX=5000 CI_MODE=github
+not_called "no gh calls with CI_MODE set" "api"
+fresh; apush FAKE_AUTO=1 FAKE_LINUX=100 >/dev/null 2>&1
+check "a second push inside 5 minutes uses the cache" 0 apush FAKE_AUTO=1 FAKE_LINUX=100
+check "the burst made one billing call" 0 test "$(grep -c billing "$calls")" = 1
+
+# Billing refused: a hint once, then the weaker signals.
+fresh; check "a 404 from billing falls back to the annotation" 0 apush FAKE_AUTO=1 FAKE_BILLING=404 FAKE_ANNOTATION=1
+called "the fallback read the run's annotations" "check-runs/9/annotations"
+called "the annotation moved it local" "variable set CI_MODE --body local"
+contains "the 404 prints the scope hint" "gh auth refresh -h github.com -s user"
+contains "the fallback ran make ci" "ran-ci"
+fresh; check "the hint prints once" 0 apush FAKE_AUTO=1 FAKE_BILLING=404
+lacks "no hint on the second 404" "gh auth refresh"
+not_called "no annotation means github" "variable "
+fresh; check "a 404 keeps local within the month" 0 apush FAKE_AUTO=1 FAKE_BILLING=404 FAKE_MODE=local
+not_called "local set this month stays" "variable "
+contains "local this month runs make ci" "ran-ci"
+fresh; check "a 404 goes back to github in a new month" 0 apush FAKE_AUTO=1 FAKE_BILLING=404 FAKE_MODE=local FAKE_MODE_UPDATED=2026-01-15T00:00:00Z
+called "a new month deletes CI_MODE" "variable delete CI_MODE -R panyam/fake"
+fresh; check "minutes prints its reasoning" 0 withgh env FAKE_LINUX=1900 "$here/minutes.sh" panyam/fake
+contains "minutes prints the answer" "local"
+contains "minutes says how many minutes" "used 1900 of 2000"
+
+# local-ci.sh publishes a report to origin's ci-reports branch and links the status to it (#33).
+rorigin=$(mktemp -d); git -C "$rorigin" init -q --bare -b main
+rp=$(repo 'ci:\n\t@echo "ci: go pass, 12s"\n\t@echo "ci: web pass, 30s (221 browser checks)"\n\t@echo local-ci-summary: 3 Go tests\n')
+git -C "$rp" remote add origin "$rorigin"
+rsha=$(git -C "$rp" rev-parse HEAD)
+fresh; check "local-ci publishes a report" 0 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls $here/local-ci.sh"
+contains "local-ci prints the report's link" "blob/ci-reports/$rsha.md"
+called "the status links the report" "target_url=https://github.com/"
+check "the report is on ci-reports" 0 git -C "$rorigin" show "ci-reports:$rsha.md"
+contains "the report has the step table" "| go | pass | 12s |"
+contains "the report keeps a step's details" "| web | pass | 30s (221 browser checks) |"
+contains "the report has the summary" "3 Go tests"
+lacks "a passing report has no log tail" "Last 50 lines"
+check "the checkout stays on its branch" 0 test "$(git -C "$rp" symbolic-ref --short HEAD)" = main
+printf '%b' 'ci:\n\t@echo "ci: go FAIL, 4s"\n\t@echo secret-free-tail; exit 3\n' >"$rp/Makefile"
+git -C "$rp" commit -qam broken
+rsha2=$(git -C "$rp" rev-parse HEAD)
+check "local-ci reports a failure on a pushed commit" 1 bash -c "cd $rp && PATH=$fake:\$PATH $here/local-ci.sh"
+check "the failure report is on ci-reports" 0 git -C "$rorigin" show "ci-reports:$rsha2.md"
+contains "the failure report has the log tail" "secret-free-tail"
+contains "the failure report marks the step" "| go | FAIL | 4s |"
+check "the index lists both runs" 0 git -C "$rorigin" show ci-reports:README.md
+contains "the index lists the pass" "($rsha.md) | passed"
+contains "the index lists the failure" "($rsha2.md) | failed"
+check "ci-reports is one commit" 0 test "$(git -C "$rorigin" rev-list --count ci-reports)" = 1
+git -C "$rp" commit -q --allow-empty -m again
+check "local-ci keeps the newest reports" 1 bash -c "cd $rp && PATH=$fake:\$PATH LOCAL_CI_REPORTS_KEEP=2 $here/local-ci.sh"
+check "the oldest report dropped off" 128 git -C "$rorigin" cat-file -e "ci-reports:$rsha.md"
+check "the newer one stays" 0 git -C "$rorigin" cat-file -e "ci-reports:$rsha2.md"
+git -C "$rp" commit -q --allow-empty -m quiet
+check "LOCAL_CI_NO_REPORT skips the report" 1 bash -c "cd $rp && PATH=$fake:\$PATH LOCAL_CI_NO_REPORT=1 $here/local-ci.sh"
+check "no report for that commit" 128 git -C "$rorigin" cat-file -e "ci-reports:$(git -C "$rp" rev-parse HEAD).md"
 
 # local-ci.sh prints the unchecked list after a pass on the default branch, and nowhere else.
 check "local-ci on the default branch runs unchecked" 0 bash -c "cd $clone && git checkout -q main && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"
