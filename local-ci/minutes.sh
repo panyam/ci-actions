@@ -5,7 +5,8 @@
 #   minutes.sh [--quiet] [owner/repo]
 #
 # It reads this month's usage from the owner's billing API, counting macOS minutes 10x and
-# Windows minutes 2x, as GitHub does against the included minutes. It answers `local` at 90% of
+# Windows minutes 2x, as GitHub does against the included minutes. The report lists public repos
+# too, and their minutes are free, so it counts only the owner's private repos (#37). It answers `local` at 90% of
 # the repo's CI_MINUTES_BUDGET variable, which defaults to 2000 (the Free plan's included minutes).
 #
 # The billing API needs the `user` scope on gh's token for a user, and returns 404 without it. It
@@ -52,10 +53,12 @@ case "$(cat "$type_file")" in Organization) billing=organizations ;; *) billing=
 year=$(date -u +%Y)
 month=$((10#$(date -u +%m)))
 hint="$cache/billing-hint-shown"
-if body=$(gh api "$billing/$owner/settings/billing/usage?year=$year&month=$month" 2>/dev/null); then
+if body=$(gh api "$billing/$owner/settings/billing/usage?year=$year&month=$month" 2>/dev/null) &&
+  private=$(gh repo list "$owner" --visibility private --limit 1000 --json name -q '.[].name' 2>/dev/null); then
   rm -f "$hint"
-  used=$(jq '[.usageItems[]?
+  used=$(jq --arg private "$private" '($private | split("\n")) as $p | [.usageItems[]?
       | select((.product | ascii_downcase) == "actions" and (.unitType | ascii_downcase) == "minutes")
+      | select(.repositoryName as $r | $p | index($r))
       | .quantity * (if (.sku | ascii_downcase | test("macos")) then 10
                      elif (.sku | ascii_downcase | test("windows")) then 2 else 1 end)]
     | add // 0 | floor' <<<"$body")
