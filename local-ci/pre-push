@@ -3,7 +3,8 @@
 # being pushed, and stops the push when it fails. A branch with no `make ci` target fails with a
 # message to merge the default branch (#30). Otherwise it runs the repo's `make prepush` when
 # the Makefile has one, for checks the repo always runs locally. A push that runs no code goes
-# through: deleting a branch, a tag, a pr-assets/* screenshot branch, or ci-reports (#33).
+# through: deleting a branch, a tag, a pr-assets or pr-assets/* screenshot branch, or ci-reports
+# (#33).
 #
 # CI_MODE comes from the environment if set, else from the repo's CI_MODE variable on GitHub, else
 # it's github. When the repo's CI_AUTO variable is 1, minutes.sh decides first, and the hook sets or
@@ -20,7 +21,7 @@ root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
 shas=()
 while read -r local_ref local_sha _remote_ref _remote_sha; do
-  case "$local_ref" in refs/tags/* | refs/heads/pr-assets/* | refs/heads/ci-reports) continue ;; esac
+  case "$local_ref" in refs/tags/* | refs/heads/pr-assets | refs/heads/pr-assets/* | refs/heads/ci-reports) continue ;; esac
   [ "$local_sha" = "$zero" ] && continue
   shas+=("$local_sha")
 done

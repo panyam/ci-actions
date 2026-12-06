@@ -78,6 +78,7 @@ check "pre-push stops a push when local ci fails" 1 push "$fail" local refs/head
 check "pre-push skips a branch delete" 0 push "$fail" local refs/heads/main "$zero"
 check "pre-push skips a tag" 0 push "$fail" local refs/tags/v1
 check "pre-push skips pr-assets branches" 0 push "$fail" local refs/heads/pr-assets/12
+check "pre-push skips a single pr-assets branch" 0 push "$fail" local refs/heads/pr-assets
 check "pre-push skips the ci-reports branch" 0 push "$fail" local refs/heads/ci-reports
 
 # A hook runs with git's GIT_DIR exported. A make target that runs git in another repo must
