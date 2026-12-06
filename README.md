@@ -209,7 +209,7 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
 - `pre-push`, the hook:
   - In a repo with `CI_AUTO=1`, it runs `minutes` first and sets or deletes `CI_MODE` to match. Without admin on the repo it can't change the variable. Then it runs CI locally when `minutes` says local, and otherwise keeps the current mode.
   - With `CI_MODE=local`, it runs `local-ci` on the commit being pushed, and a failure stops the push. A branch with no `make ci` target fails with a message to merge the default branch. Otherwise it runs `make prepush` if the Makefile has that target.
-  - It skips branch deletes, tags, `pr-assets/*` branches and `ci-reports`. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
+  - It skips branch deletes, tags, a `pr-assets` branch or `pr-assets/*` branches, and `ci-reports`. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
   - It unsets git's per-repo variables (`git rev-parse --local-env-vars`) first. Git exports `GIT_DIR` to hooks, and a make target that runs git in another repo, such as a dependency's clone, would otherwise act on this one.
 - `local-ci [--target ci] [--sha <sha>] [--context ci/local] [--no-status]`:
   - It runs `make <target>` in the checkout. The checkout has to be at the commit, with no uncommitted changes to tracked files, so the result is the commit's.
