@@ -150,6 +150,19 @@ In local mode, GitHub's merge button makes a merge commit that no hook ever saw,
 there. It runs `make ci` on the merge commit and posts the status. Then it lists open PRs with no
 `ci/local` status. `scripts/local-ci unchecked --state merged` lists merged ones.
 
+To stop the push from waiting on `make ci`, run the daemon. It serves every repo on the machine,
+so this happens once per machine, from any repo on local-ci:
+
+```bash
+scripts/local-ci serve install      # builds local-ci-serve and starts it at login (macOS)
+git push                            # returns at once; the push prints the run's page
+scripts/local-ci serve status       # lists unfinished runs
+```
+
+Check: the push prints `queued <sha> on local-ci-serve`, the PR shows `ci/local` pending, and
+http://127.0.0.1:7317 lists the run. A failure no longer stops the push; it shows on the PR as a
+failed `ci/local`, the same as a failed GitHub job.
+
 Click Details on the `ci/local` check. It opens the run's report on the repo's `ci-reports`
 branch, with a table of the steps. The PR also gets one comment with the same table, which each
 later push edits.
