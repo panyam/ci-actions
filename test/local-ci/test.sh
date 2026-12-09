@@ -103,6 +103,7 @@ done
 case "${FAKE_SERVE:-down}:$url" in
   up:*/health | refuse:*/health) echo ok ;;
   up:*/enqueue) echo "$body" >>"$CURL_LOG.body"; echo '{"id":7}' ;;
+  up:*/runs) echo '[{"id":4,"repo":"panyam/fake","branch":"main","sha":"aaaaaaaaaaaaaaaa","state":"passed"},{"id":3,"repo":"panyam/fake","branch":"feature","sha":"bbbbbbbbbbbbbbbb","state":"running"}]' ;;
   *) exit 7 ;;
 esac
 SH
@@ -136,6 +137,45 @@ check "no curl call with LOCAL_CI_SERVE=off" 0 test ! -s "$curls"
 check "github mode doesn't ask the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up CI_MODE=github $here/pre-push origin url"
 check "no curl call in github mode" 0 test ! -s "$curls"
 
+# serve.sh, with a fake go that writes a stub binary and a fake launchctl that records calls.
+cat >"$fakecurl/go" <<'SH'
+#!/usr/bin/env bash
+echo "go $*" >>"$CURL_LOG"
+[ "$1 $2" = "build -o" ] && printf '#!/bin/sh\n' >"$3" && chmod +x "$3"
+SH
+cat >"$fakecurl/launchctl" <<'SH'
+#!/usr/bin/env bash
+echo "launchctl $*" >>"$CURL_LOG"
+SH
+chmod +x "$fakecurl/go" "$fakecurl/launchctl"
+agents=$(mktemp -d)
+sv() { # sv <os> <FAKE_SERVE> <args...>: runs serve.sh with the fakes
+  local os=$1 up=$2; shift 2
+  : >"$curls"
+  PATH="$fakecurl:$PATH" CURL_LOG=$curls FAKE_SERVE=$up LOCAL_CI_OS=$os LOCAL_CI_LAUNCH_AGENTS=$agents LOCAL_CI_SERVE=http://serve "$here/serve.sh" "$@"
+}
+plist=$agents/com.github.panyam.local-ci-serve.plist
+check "serve install on macOS" 0 sv Darwin up install
+contains "serve install says it's running" "running at http://serve"
+check "serve install builds into the cache" 0 grep -qF "go build -o $XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve ./local-ci/cmd/local-ci-serve" "$curls"
+check "serve install loads the login item" 0 grep -qF "bootstrap gui/$(id -u) $plist" "$curls"
+check "the login item runs the binary" 0 grep -qF "<string>$XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve</string>" "$plist"
+check "the login item keeps install's PATH" 0 grep -qF "<string>$fakecurl:" "$plist"
+check "serve install fails when the daemon never answers" 1 sv Darwin down install
+check "serve install elsewhere only builds" 0 sv Linux up install
+contains "serve install elsewhere says how to start it" "systemd user unit"
+check "no launchctl outside macOS" 0 bash -c "! grep -q launchctl $curls"
+check "serve status lists unfinished runs" 0 sv Darwin up status
+contains "serve status counts them" "running at http://serve, 1 unfinished"
+contains "serve status names the run" "#3 panyam/fake feature bbbbbbbbbbbb running"
+lacks "serve status leaves out finished runs" "#4"
+check "serve status when down" 1 sv Darwin down status
+contains "serve status says not running" "not running at http://serve"
+check "serve stop" 0 sv Darwin up stop
+check "serve stop unloads the login item" 0 grep -qF "bootout gui/$(id -u)/com.github.panyam.local-ci-serve" "$curls"
+check "serve stop removes the plist" 0 test ! -e "$plist"
+check "serve refuses an unknown command" 2 sv Darwin up restart
+
 # check-workflows.sh, against workflow folders written here.
 wf() { # wf <file> <body>: writes a workflow into a fresh folder, printed as the folder
   local d; d=$(mktemp -d); printf '%b' "$2" >"$d/$1"; echo "$d"
@@ -162,6 +202,8 @@ check "check-workflows skips a github-only workflow" 0 "$here/check-workflows.sh
 boot=$(repo 'ci:\n\t@echo ran-ci\n')
 mkdir -p "$boot/scripts" && cp "$here/bootstrap" "$boot/scripts/local-ci"
 check "bootstrap runs a local-ci command" 0 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci check-workflows --dir $good"
+check "bootstrap runs serve" 2 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci serve"
+contains "bootstrap reached serve.sh" "install|status|stop"
 check "bootstrap refuses an unknown command" 2 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci nope"
 
 # parity.sh: a base commit whose workflows run commands, then a migration that moves them.
