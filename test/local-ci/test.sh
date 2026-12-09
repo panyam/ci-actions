@@ -161,6 +161,7 @@ check "serve install builds into the cache" 0 grep -qF "go build -o $XDG_CACHE_H
 check "serve install loads the login item" 0 grep -qF "bootstrap gui/$(id -u) $plist" "$curls"
 check "the login item runs the binary" 0 grep -qF "<string>$XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve</string>" "$plist"
 check "the login item keeps install's PATH" 0 grep -qF "<string>$fakecurl:" "$plist"
+check "the login item accepts the downloaded local-ci.sh" 0 grep -qF "<string>-runner-root</string><string>$XDG_CACHE_HOME/ci-actions</string>" "$plist"
 check "serve install fails when the daemon never answers" 1 sv Darwin down install
 check "serve install elsewhere only builds" 0 sv Linux up install
 contains "serve install elsewhere says how to start it" "systemd user unit"
