@@ -2,14 +2,16 @@
 # Runs a repo's CI on this machine, and posts the result on the commit as a status, so a PR still
 # shows a check when GitHub can't run jobs (panyam/ci-actions#24).
 #
-#   local-ci.sh [--target ci] [--sha <sha>] [--context ci/local] [--no-status]
+#   local-ci.sh [--target ci] [--sha <sha>] [--branch <name>] [--context ci/local] [--no-status]
 #
 # It runs `make <target>` (default `ci`) in the checkout it's called from. That checkout has to be
 # at <sha> (default HEAD) with no uncommitted changes to tracked files, so the result is the
 # commit's. It posts a pending status, then success or failure, with `gh api` on the repo's
 # origin. When GitHub doesn't have the commit yet, as from a pre-push hook, it posts only a pass,
 # in the background, once the push lands. --no-status, or LOCAL_CI_NO_STATUS=1, skips the statuses. The log goes to
-# ${XDG_CACHE_HOME:-~/.cache}/local-ci/<owner_repo>/<sha>.log.
+# ${XDG_CACHE_HOME:-~/.cache}/local-ci/<owner_repo>/<sha>.log. --branch names the commit's branch
+# when the checkout is detached, as in the worktree `local-ci serve` runs in. The report, the PR
+# comment and the default-branch check read it.
 #
 # When it posts a final status, it also writes a markdown report of the run (#33): the commit, the
 # machine, the time, a table of the `ci: <step> pass|FAIL, <details>` lines make printed, and the
@@ -32,12 +34,13 @@ set -euo pipefail
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
 
-target=ci sha="" context=ci/local status=1
+target=ci sha="" branch="" context=ci/local status=1
 [ "${LOCAL_CI_NO_STATUS:-}" = 1 ] && status=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target=$2; shift 2 ;;
     --sha) sha=$2; shift 2 ;;
+    --branch) branch=$2; shift 2 ;;
     --context) context=$2; shift 2 ;;
     --no-status) status=0; shift ;;
     *) echo "local-ci: unknown argument $1" >&2; exit 2 ;;
@@ -72,7 +75,7 @@ post() { # post <state> <description>
     ${report_url:+-f target_url="$report_url"} >/dev/null 2>&1
 }
 
-branch=$(git symbolic-ref -q --short HEAD 2>/dev/null || true)
+[ -n "$branch" ] || branch=$(git symbolic-ref -q --short HEAD 2>/dev/null || true)
 reports=ci-reports
 write_report() { # write_report <passed|failed> <took> <summary> <file>
   local icon=✅; [ "$1" = passed ] || icon=❌

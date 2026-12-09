@@ -6,6 +6,10 @@
 # through: deleting a branch, a tag, a pr-assets or pr-assets/* screenshot branch, or ci-reports
 # (#33).
 #
+# In local mode, when local-ci-serve answers at $LOCAL_CI_SERVE (default http://127.0.0.1:7317), the
+# hook hands it each pushed commit and the push goes through at once. The daemon runs local-ci.sh
+# in a worktree and posts ci/local (#39). LOCAL_CI_SERVE=off always runs inline.
+#
 # CI_MODE comes from the environment if set, else from the repo's CI_MODE variable on GitHub, else
 # it's github. When the repo's CI_AUTO variable is 1, minutes.sh decides first, and the hook sets or
 # deletes CI_MODE to match (#34). `git push --no-verify` skips the hook. `scripts/local-ci install-hook` installs it.
@@ -19,18 +23,19 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(git rev-parse --show-toplevel)
 
 zero=0000000000000000000000000000000000000000
-shas=()
+shas=() branches=()
 while read -r local_ref local_sha _remote_ref _remote_sha; do
   case "$local_ref" in refs/tags/* | refs/heads/pr-assets | refs/heads/pr-assets/* | refs/heads/ci-reports) continue ;; esac
   [ "$local_sha" = "$zero" ] && continue
   shas+=("$local_sha")
+  branches+=("${local_ref#refs/heads/}")
 done
 [ ${#shas[@]} -gt 0 ] || exit 0
 
+url=$(git remote get-url origin 2>/dev/null || true)
+repo=$(sed -E 's#^(https?://[^/]+/|git@[^:]+:|ssh://git@[^/]+/)##; s#\.git$##' <<<"$url")
 mode=${CI_MODE:-}
 if [ -z "$mode" ]; then
-  url=$(git remote get-url origin 2>/dev/null || true)
-  repo=$(sed -E 's#^(https?://[^/]+/|git@[^:]+:|ssh://git@[^/]+/)##; s#\.git$##' <<<"$url")
   vars=$(gh api "repos/$repo/actions/variables?per_page=100" -q '.variables[] | "\(.name)=\(.value)"' 2>/dev/null) || vars=""
   mode=$(sed -n 's/^CI_MODE=//p' <<<"$vars")
   mode=${mode:-github}
@@ -68,6 +73,25 @@ if [ "$mode" = local ]; then
     echo "local-ci: this branch has no \`make ci\`. It predates the repo's move to local-ci. Merge the default branch into it, then push again." >&2
     exit 1
   fi
+  serve=${LOCAL_CI_SERVE:-http://127.0.0.1:7317}
+  if [ "$serve" != off ] && curl -fsS --max-time 1 "$serve/health" >/dev/null 2>&1; then
+    queued=""
+    for i in "${!shas[@]}"; do
+      sha=${shas[$i]}
+      case " $queued " in *" $sha "*) continue ;; esac
+      body=$(jq -n --arg dir "$root" --arg repo "$repo" --arg sha "$sha" --arg branch "${branches[$i]}" \
+        --arg runner "$here/local-ci.sh" '{dir: $dir, repo: $repo, sha: $sha, branch: $branch, runner: $runner}')
+      if ! id=$(curl -fsS --max-time 5 -H 'Content-Type: application/json' -d "$body" "$serve/enqueue" | jq -r .id); then
+        echo "local-ci: local-ci-serve didn't take ${sha:0:12}. Running it here instead." >&2
+        "$here/local-ci.sh" --sha "$sha" || exit 1
+        continue
+      fi
+      echo "local-ci: queued ${sha:0:12} on local-ci-serve: $serve/runs/$id"
+      queued="$queued $sha"
+    done
+    exit 0
+  fi
+  [ "$serve" = off ] || echo "local-ci: local-ci-serve isn't running, so make ci runs here. \`scripts/local-ci serve install\` starts it."
   for sha in $(printf '%s\n' "${shas[@]}" | sort -u); do
     "$here/local-ci.sh" --sha "$sha" || exit 1
   done

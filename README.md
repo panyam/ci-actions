@@ -209,9 +209,10 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
 - `pre-push`, the hook:
   - In a repo with `CI_AUTO=1`, it runs `minutes` first and sets or deletes `CI_MODE` to match. Without admin on the repo it can't change the variable. Then it runs CI locally when `minutes` says local, and otherwise keeps the current mode.
   - With `CI_MODE=local`, it runs `local-ci` on the commit being pushed, and a failure stops the push. A branch with no `make ci` target fails with a message to merge the default branch. Otherwise it runs `make prepush` if the Makefile has that target.
+  - With `CI_MODE=local` and `local-ci-serve` running, it hands each pushed commit to the daemon and the push goes through at once (#39). When the daemon is down or refuses a commit, it runs inline and says so. `LOCAL_CI_SERVE` sets the daemon's URL (default `http://127.0.0.1:7317`), and `LOCAL_CI_SERVE=off` always runs inline.
   - It skips branch deletes, tags, a `pr-assets` branch or `pr-assets/*` branches, and `ci-reports`. `git push --no-verify` skips it. Setting `CI_MODE` in the environment overrides the repo variable, which helps when offline.
   - It unsets git's per-repo variables (`git rev-parse --local-env-vars`) first. Git exports `GIT_DIR` to hooks, and a make target that runs git in another repo, such as a dependency's clone, would otherwise act on this one.
-- `local-ci [--target ci] [--sha <sha>] [--context ci/local] [--no-status]`:
+- `local-ci [--target ci] [--sha <sha>] [--branch <name>] [--context ci/local] [--no-status]`:
   - It runs `make <target>` in the checkout. The checkout has to be at the commit, with no uncommitted changes to tracked files, so the result is the commit's.
   - It posts a `ci/local` commit status with `gh api`: pending, then success or failure. A PR shows it like any other check, and branch protection can require it. `--no-status` or `LOCAL_CI_NO_STATUS=1` skips the statuses.
   - From the pre-push hook, the commit isn't on GitHub yet, and GitHub refuses a status on it. So it skips the pending status, and posts a pass from the background once the push lands. A failure stops the push and posts nothing.
@@ -219,9 +220,16 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
   - When `make` prints a `local-ci-summary: <text>` line, such as a test count, the status description carries it. A repo's `ci.sh` writes the same line to GitHub's job summary, so the two runs can be compared on the PR.
   - With each final status, it writes a markdown report of the run, and the status's Details link opens it (#33). The report has the commit, branch, machine, time and summary, a table of the `ci: <step> pass|FAIL, <details>` lines `make` printed, and on a failure the log's last 50 lines. It commits the report as `<sha>.md` to the repo's `ci-reports` branch without touching the checkout, so a private repo's reports stay private. `README.md` on that branch lists the newest `LOCAL_CI_REPORTS_KEEP` runs (default 100), and older reports drop off. Each push replaces the branch with a single commit. `LOCAL_CI_NO_REPORT=1` skips the report.
   - When the branch has an open PR, it also puts the report in one comment on the PR, and edits that comment on each later run, so the PR shows the latest step table (#35). `LOCAL_CI_NO_COMMENT=1` skips the comment.
+  - `--branch <name>` names the branch when the checkout is detached, so the report and the PR comment still find it.
   - The log goes to `~/.cache/local-ci/<owner_repo>/<sha>.log`. It exits 0 on a pass, 1 when the target fails, and 2 when it can't start.
+- `serve install|status|stop` controls `local-ci-serve`, one daemon for every repo on the machine (#39):
+  - `install` builds it from the repo's pinned ci-actions into `~/.cache/local-ci/serve/bin` and, on macOS, loads it as a launch agent with install's `PATH`. Elsewhere it builds the binary and prints how to run it. It needs Go.
+  - The daemon waits for GitHub to have a queued commit, then posts a pending `ci/local` saying it's queued. dagbump's PR wait counts a PR with no checks after a minute as passing, so that status has to come early. Then it runs the hook's own `local-ci` with `--sha` and `--branch` in a detached worktree of the clone that pushed, 3 at a time. `local-ci` posts the final status, the report and the PR comment as it does inline.
+  - A newer push to the same branch supersedes an unfinished run, which gets an `error` status naming the newer commit. Commits on the default branch never supersede each other, so every merge commit gets a status.
+  - The dashboard at http://127.0.0.1:7317 lists runs, and each run's page follows its log. `/runs` lists them as JSON. It listens on loopback only, since `/enqueue` runs the script it's given.
+  - `state.json` under `~/.cache/local-ci/serve` keeps the runs, and a restart runs unfinished ones again. `status` lists unfinished runs. `stop` unloads the daemon, and pushes run inline again.
 
-The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives every command in throwaway repos.
+The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives every command in throwaway repos. The `local-ci-serve` job runs the daemon's Go tests, including one that pushes through the real hook.
 
 ## npm-publish (reusable workflow)
 

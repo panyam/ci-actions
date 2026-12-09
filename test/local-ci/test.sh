@@ -28,6 +28,8 @@ repo() { # repo <Makefile body>: a fresh repo with one commit, printed as its pa
   echo "$d"
 }
 export XDG_CACHE_HOME; XDG_CACHE_HOME=$(mktemp -d)
+# Port 9 is closed, so the hook never reaches a local-ci-serve running on this machine.
+export LOCAL_CI_SERVE=http://127.0.0.1:9
 zero=0000000000000000000000000000000000000000
 
 pass=$(repo 'ci:\n\t@echo ran-ci\n')
@@ -87,6 +89,93 @@ other_head=$(git -C "$other" rev-parse HEAD)
 nested=$(repo "ci:\n\ttest \"\$\$(git -C $other rev-parse HEAD)\" = $other_head\n")
 check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
 
+# pre-push hands commits to local-ci-serve, through a fake curl (#39). FAKE_SERVE=up answers
+# /health and /enqueue, down answers neither, and refuse answers only /health. CURL_LOG records
+# calls, and $CURL_LOG.body each body sent.
+fakecurl=$(mktemp -d)
+cat >"$fakecurl/curl" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$CURL_LOG"
+body=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -d) body=$2; shift 2 ;; -H | --max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+done
+case "${FAKE_SERVE:-down}:$url" in
+  up:*/health | refuse:*/health) echo ok ;;
+  up:*/enqueue) echo "$body" >>"$CURL_LOG.body"; echo '{"id":7}' ;;
+  up:*/runs) echo '[{"id":4,"repo":"panyam/fake","branch":"main","sha":"aaaaaaaaaaaaaaaa","state":"passed"},{"id":3,"repo":"panyam/fake","branch":"feature","sha":"bbbbbbbbbbbbbbbb","state":"running"}]' ;;
+  *) exit 7 ;;
+esac
+SH
+chmod +x "$fakecurl/curl"
+curls=$fakecurl/log
+spush() { # spush <repo> <FAKE_SERVE> [ref...]: pushes HEAD on each ref in local mode
+  local d=$1 serve=$2; shift 2
+  local sha; sha=$(git -C "$d" rev-parse HEAD)
+  : >"$curls"; : >"$curls.body"
+  (cd "$d" && for ref in "${@:-refs/heads/main}"; do echo "$ref $sha refs/heads/x $zero"; done |
+    PATH="$fakecurl:$PATH" CURL_LOG=$curls FAKE_SERVE=$serve LOCAL_CI_SERVE=http://serve CI_MODE=local LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
+}
+check "pre-push queues on local-ci-serve" 0 spush "$fail" up refs/heads/feature
+contains "pre-push says where the run is" "queued $(git -C "$fail" rev-parse HEAD | cut -c1-12) on local-ci-serve: http://serve/runs/7"
+lacks "pre-push doesn't run make ci itself" "broke"
+check "the request names the commit" 0 jq -e --arg sha "$(git -C "$fail" rev-parse HEAD)" --arg dir "$(cd "$fail" && pwd -P)" \
+  '.sha == $sha and .branch == "feature" and (.runner | endswith("local-ci/local-ci.sh")) and (.dir | . == $dir or endswith($dir))' "$curls.body"
+check "pre-push queues a commit once for two refs" 0 spush "$pass" up refs/heads/main refs/heads/other
+check "one enqueue call" 0 test "$(grep -c /enqueue "$curls")" = 1
+check "pre-push runs make ci when local-ci-serve is down" 0 spush "$pass" down
+contains "pre-push ran make ci inline" "ran-ci"
+contains "pre-push says the daemon is down" "local-ci-serve isn't running"
+check "pre-push stops the push when the inline run fails" 1 spush "$fail" down
+check "pre-push runs make ci when local-ci-serve refuses" 0 spush "$pass" refuse
+contains "pre-push says it fell back" "didn't take"
+contains "the fallback ran make ci" "ran-ci"
+: >"$curls"
+check "LOCAL_CI_SERVE=off skips the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up LOCAL_CI_SERVE=off CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
+check "no curl call with LOCAL_CI_SERVE=off" 0 test ! -s "$curls"
+: >"$curls"
+check "github mode doesn't ask the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up CI_MODE=github $here/pre-push origin url"
+check "no curl call in github mode" 0 test ! -s "$curls"
+
+# serve.sh, with a fake go that writes a stub binary and a fake launchctl that records calls.
+cat >"$fakecurl/go" <<'SH'
+#!/usr/bin/env bash
+echo "go $*" >>"$CURL_LOG"
+[ "$1 $2" = "build -o" ] && printf '#!/bin/sh\n' >"$3" && chmod +x "$3"
+SH
+cat >"$fakecurl/launchctl" <<'SH'
+#!/usr/bin/env bash
+echo "launchctl $*" >>"$CURL_LOG"
+SH
+chmod +x "$fakecurl/go" "$fakecurl/launchctl"
+agents=$(mktemp -d)
+sv() { # sv <os> <FAKE_SERVE> <args...>: runs serve.sh with the fakes
+  local os=$1 up=$2; shift 2
+  : >"$curls"
+  PATH="$fakecurl:$PATH" CURL_LOG=$curls FAKE_SERVE=$up LOCAL_CI_OS=$os LOCAL_CI_LAUNCH_AGENTS=$agents LOCAL_CI_SERVE=http://serve "$here/serve.sh" "$@"
+}
+plist=$agents/com.github.panyam.local-ci-serve.plist
+check "serve install on macOS" 0 sv Darwin up install
+contains "serve install says it's running" "running at http://serve"
+check "serve install builds into the cache" 0 grep -qF "go build -o $XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve ./local-ci/cmd/local-ci-serve" "$curls"
+check "serve install loads the login item" 0 grep -qF "bootstrap gui/$(id -u) $plist" "$curls"
+check "the login item runs the binary" 0 grep -qF "<string>$XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve</string>" "$plist"
+check "the login item keeps install's PATH" 0 grep -qF "<string>$fakecurl:" "$plist"
+check "serve install fails when the daemon never answers" 1 sv Darwin down install
+check "serve install elsewhere only builds" 0 sv Linux up install
+contains "serve install elsewhere says how to start it" "systemd user unit"
+check "no launchctl outside macOS" 0 bash -c "! grep -q launchctl $curls"
+check "serve status lists unfinished runs" 0 sv Darwin up status
+contains "serve status counts them" "running at http://serve, 1 unfinished"
+contains "serve status names the run" "#3 panyam/fake feature bbbbbbbbbbbb running"
+lacks "serve status leaves out finished runs" "#4"
+check "serve status when down" 1 sv Darwin down status
+contains "serve status says not running" "not running at http://serve"
+check "serve stop" 0 sv Darwin up stop
+check "serve stop unloads the login item" 0 grep -qF "bootout gui/$(id -u)/com.github.panyam.local-ci-serve" "$curls"
+check "serve stop removes the plist" 0 test ! -e "$plist"
+check "serve refuses an unknown command" 2 sv Darwin up restart
+
 # check-workflows.sh, against workflow folders written here.
 wf() { # wf <file> <body>: writes a workflow into a fresh folder, printed as the folder
   local d; d=$(mktemp -d); printf '%b' "$2" >"$d/$1"; echo "$d"
@@ -113,6 +202,8 @@ check "check-workflows skips a github-only workflow" 0 "$here/check-workflows.sh
 boot=$(repo 'ci:\n\t@echo ran-ci\n')
 mkdir -p "$boot/scripts" && cp "$here/bootstrap" "$boot/scripts/local-ci"
 check "bootstrap runs a local-ci command" 0 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci check-workflows --dir $good"
+check "bootstrap runs serve" 2 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci serve"
+contains "bootstrap reached serve.sh" "install|status|stop"
 check "bootstrap refuses an unknown command" 2 bash -c "cd $boot && LOCAL_CI_HOME=$(dirname "$here") scripts/local-ci nope"
 
 # parity.sh: a base commit whose workflows run commands, then a migration that moves them.
@@ -397,6 +488,19 @@ not_called "gets no comment" "comments"
 fresh; check "LOCAL_CI_NO_COMMENT skips the comment" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls LOCAL_CI_NO_COMMENT=1 $here/local-ci.sh"
 not_called "no comment call" "comments"
 called "but still links the report" "target_url="
+
+# A detached checkout, as in local-ci serve's worktrees, has no branch unless --branch names it.
+git -C "$rp" commit -q --allow-empty -m detached
+git -C "$rp" checkout -q --detach
+fresh; check "a detached run" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls $here/local-ci.sh"
+not_called "gets no comment without --branch" "comments"
+git -C "$rp" commit -q --allow-empty -m detached-named
+fresh; check "a detached run with --branch" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls $here/local-ci.sh --branch feature"
+called "--branch finds the PR" "--head feature"
+called "--branch gets the comment" "issues/401/comments -F body=@"
+check "the index names the branch" 0 git -C "$rorigin" show ci-reports:README.md
+contains "the index row has --branch" "| \`feature\` |"
+git -C "$rp" checkout -q main
 
 # local-ci.sh prints the unchecked list after a pass on the default branch, and nowhere else.
 check "local-ci on the default branch runs unchecked" 0 bash -c "cd $clone && git checkout -q main && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"
