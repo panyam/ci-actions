@@ -9,6 +9,7 @@
 # install builds with go into ${XDG_CACHE_HOME:-~/.cache}/local-ci/serve/bin, so the daemon matches
 # the ci-actions rev of the repo it was installed from. Running install from another repo replaces
 # it. The launch agent gets the PATH install ran with, so runs find the same go, node, gh and make.
+# It also gets install's cache folders, so it accepts the local-ci.sh that scripts/local-ci downloads.
 # On other systems install builds the binary and prints how to run it. LOCAL_CI_SERVE is the URL
 # status asks (default http://127.0.0.1:7317).
 set -euo pipefail
@@ -41,7 +42,11 @@ case "${1:-}" in
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$label</string>
-  <key>ProgramArguments</key><array><string>$(xml "$bin")</string></array>
+  <key>ProgramArguments</key><array>
+    <string>$(xml "$bin")</string>
+    <string>-root</string><string>$(xml "$cache")</string>
+    <string>-runner-root</string><string>$(xml "${XDG_CACHE_HOME:-$HOME/.cache}/ci-actions")</string>
+  </array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH")</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
