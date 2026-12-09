@@ -398,6 +398,19 @@ fresh; check "LOCAL_CI_NO_COMMENT skips the comment" 1 bash -c "cd $rp && PATH=$
 not_called "no comment call" "comments"
 called "but still links the report" "target_url="
 
+# A detached checkout, as in local-ci serve's worktrees, has no branch unless --branch names it.
+git -C "$rp" commit -q --allow-empty -m detached
+git -C "$rp" checkout -q --detach
+fresh; check "a detached run" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls $here/local-ci.sh"
+not_called "gets no comment without --branch" "comments"
+git -C "$rp" commit -q --allow-empty -m detached-named
+fresh; check "a detached run with --branch" 1 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls $here/local-ci.sh --branch feature"
+called "--branch finds the PR" "--head feature"
+called "--branch gets the comment" "issues/401/comments -F body=@"
+check "the index names the branch" 0 git -C "$rorigin" show ci-reports:README.md
+contains "the index row has --branch" "| \`feature\` |"
+git -C "$rp" checkout -q main
+
 # local-ci.sh prints the unchecked list after a pass on the default branch, and nowhere else.
 check "local-ci on the default branch runs unchecked" 0 bash -c "cd $clone && git checkout -q main && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"
 contains "local-ci lists the untested PR" "#401"
