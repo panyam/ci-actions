@@ -56,6 +56,12 @@ case "${1:-}" in
 </plist>
 EOF
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+    # bootout returns before launchd drops the old service, and a bootstrap before that fails
+    # with "5: Input/output error". Wait for it to go, for up to 10s.
+    for _ in $(seq 1 20); do
+      launchctl print "$domain/$label" >/dev/null 2>&1 || break
+      sleep 0.5
+    done
     launchctl bootstrap "$domain" "$plist"
     for _ in 1 2 3 4 5 6 7 8 9 10; do
       if curl -fsS --max-time 1 "$url/health" >/dev/null 2>&1; then
