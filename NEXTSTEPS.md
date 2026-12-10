@@ -5,24 +5,18 @@ Maintained by /checkpoint: one thread per branch, pruned when the branch merges.
 
 ## At a glance
 
-- devci-moved: the daemon moved to panyam/devloop as devci (devloop PR 95, v0.7.0). This
-  branch removes the Go code, makes `serve.sh` install devci, and fixes the hook's branch for
-  `git push origin HEAD:main`. Next: merge, release v0.6.0.
+- No open threads. v0.6.1 is the newest release: `local-ci pr` leaves auto-merge off unless
+  `--auto` (PR 59). PR 60 (#58) added the `ci: <step> start` line, unreleased; each repo's
+  `ci.sh` already prints it.
+- This run: released v0.5.1, v0.6.0 and v0.6.1; merged PRs 55, 57, 59 and 60; dropped the
+  devci-moved thread (PR 57 merged) and the repo-settings question (decided, below).
 
 ## Across threads
 
-- 11 repos run in `CI_MODE=local` (goapplib, servicekit, oneauth, devloop, tlex, goutils,
-  gocurrent, templar, megh, massrelay, declaire). devci on Srirams-MacBook-Pro runs their CI
-  (http://localci:7317). Work on the daemon happens in devloop now.
+- The daemon is devci in panyam/devloop. `local-ci/serve.sh` pins its version: raise
+  `devci_version` after a devloop release with daemon changes.
+- 11 repos run in `CI_MODE=local` on ci-actions v0.6.0. Their `rev` moves to v0.6.1 at the next
+  bump; until then `scripts/local-ci pr --no-auto` avoids a failing auto-merge call.
+- The 10 public ones require `ci/local` on main, admins exempt. declaire is private on GitHub
+  Free, so it can't. Auto-merge is off in all 11: a person merges, or runs /automerge.
 - Next migrations: mcpkit, chakra, jaala, then agni.
-- Open questions: the repo settings (allow auto-merge, require `ci/local` on main, admins not
-  enforced so `tag-next` can push) wait on the owner's OK.
-
-## devci-moved
-
-- **Last touched**: 2026-12-10 (Srirams-MacBook-Pro:~/newstack/ci-actions-devci)
-- **Where it stopped**: the PR is open. devci v0.7.0 already runs on this Mac (`devci install`
-  replaced local-ci-serve's agent and kept all 32 runs).
-- **Next action**: merge, then tag v0.6.0 and bump repos' `rev` when convenient. Only `serve.sh`
-  and the hook changed, so bumps can wait.
-- **Then**: the cross-repo tree view in devloop. Move issue 56 (SQLite history) to devloop.
