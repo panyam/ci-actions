@@ -52,6 +52,11 @@ a reusable workflow under `.github/workflows/`. README.md documents every action
 - local-ci scripts run under macOS's bash 3.2. Don't use `;;&`, associative arrays, `${x,,}`, or
   `"${arr[@]}"` on an empty array under `set -u`. BSD awk rejects a newline in a `-v` value (#36).
 
+## PR screenshots
+
+- A PR's screenshots go on an orphan `pr-assets/<N>` branch, under `pr-<N>/`, never merged. The
+  body links them as `https://github.com/panyam/ci-actions/blob/pr-assets/<N>/pr-<N>/<file>?raw=true`.
+
 ## Releases
 
 - Tags are `vX.Y.Z`, and each gets a short GitHub Release note. There is no CHANGELOG.
