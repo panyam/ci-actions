@@ -32,7 +32,7 @@ runs:
         REPO: ${{ github.repository }}
       run: |
         # The combined status holds the newest status per context.
-        state=$(gh api "repos/$REPO/commits/$SHA/status" --jq '.statuses[] | select(.context == env.CONTEXT) | .state' 2>/dev/null | head -1) || state=""
+        state=$(gh api "repos/$REPO/commits/$SHA/status?per_page=100" --jq '.statuses[] | select(.context == env.CONTEXT) | .state' 2>/dev/null | head -1) || state=""
         skip=false
         [ "$state" = success ] && skip=true
         echo "local-heavy-gate: $CONTEXT on ${SHA:0:12} is ${state:-missing}, skip=$skip"

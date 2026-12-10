@@ -462,8 +462,13 @@ jobs:
 
   # The gate reads a status on this run's own commit. Each case posts its own context, so the
   # cases don't see each other's.
+  # The cases post their statuses on the repo's first commit, not the one under test: a failure
+  # status on the tested commit turns the PR, and main after it, red. Each case has a fixed
+  # context, so that commit's statuses don't grow with every run.
   local-heavy-gate:
     runs-on: ubuntu-latest
+    env:
+      TARGET: b9c8ebf5034a739df1b3c8944f697de2b83ffa30
     permissions:
       statuses: write
     strategy:
@@ -480,18 +485,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ctx=test/local-heavy-${{ matrix.case }}-${{ github.run_id }}
-          gh api -X POST "repos/${{ github.repository }}/statuses/${{ github.sha }}" -f state=${{ matrix.post }} -f context="$ctx" -f description="local-heavy-gate test" >/dev/null
+          ctx=test/local-heavy-${{ matrix.case }}
+          gh api -X POST "repos/${{ github.repository }}/statuses/$TARGET" -f state=${{ matrix.post }} -f context="$ctx" -f description="local-heavy-gate test" >/dev/null
           # The combined status can lag a fresh status by a moment; the gate reads it, so wait.
           for _ in $(seq 1 30); do
-            CTX=$ctx gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/status" --jq '.statuses[] | select(.context == env.CTX) | .state' | grep -q . && exit 0
+            CTX=$ctx gh api "repos/${{ github.repository }}/commits/$TARGET/status?per_page=100" --jq '.statuses[] | select(.context == env.CTX) | .state' | grep -qx '${{ matrix.post }}' && exit 0
             sleep 1
           done
           echo "the combined status never showed $ctx"; exit 1
       - id: gate
         uses: ./local-heavy-gate
         with:
-          context: test/local-heavy-${{ matrix.case }}-${{ github.run_id }}
+          context: test/local-heavy-${{ matrix.case }}
+          sha: ${{ env.TARGET }}
       - name: The gate answers ${{ matrix.want }}
         run: '[ "${{ steps.gate.outputs.skip }}" = "${{ matrix.want }}" ] || { echo "skip=${{ steps.gate.outputs.skip }}, want ${{ matrix.want }}"; exit 1; }'
 
