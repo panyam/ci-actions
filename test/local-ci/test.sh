@@ -50,6 +50,12 @@ echo dirty >>"$pass/Makefile"
 check "local-ci refuses uncommitted changes" 2 bash -c "cd $pass && $here/local-ci.sh --no-status"
 contains "local-ci says why it refused" "uncommitted"
 git -C "$pass" checkout -q -- Makefile
+art=$(repo 'ci:\n\t@echo report >"$$LOCAL_CI_ARTIFACTS/report.txt"\n')
+check "local-ci gives make an artifacts folder" 0 bash -c "cd $art && $here/local-ci.sh --no-status"
+check "the artifact is kept beside the log" 0 grep -qx report "$XDG_CACHE_HOME/local-ci/$(basename "$art")/$(git -C "$art" rev-parse HEAD)/report.txt"
+mine=$(mktemp -d)
+check "local-ci uses the caller's artifacts folder" 0 bash -c "cd $art && LOCAL_CI_ARTIFACTS=$mine $here/local-ci.sh --no-status"
+check "the artifact is in the caller's folder" 0 grep -qx report "$mine/report.txt"
 check "local-ci refuses a commit that isn't HEAD" 2 bash -c "cd $pass && $here/local-ci.sh --no-status --sha $zero"
 
 # ci-mode.sh

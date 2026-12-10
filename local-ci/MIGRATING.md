@@ -163,6 +163,15 @@ Check: the push prints `queued <sha> on local-ci-serve`, the PR shows `ci/local`
 http://127.0.0.1:7317 lists the run. A failure no longer stops the push; it shows on the PR as a
 failed `ci/local`, the same as a failed GitHub job.
 
+A run's page on the dashboard shows the same steps GitHub's job would, from the
+`ci: <step> pass|FAIL, <details>` lines. For each step's log, and for reports, write them to
+`$LOCAL_CI_ARTIFACTS`:
+
+```bash
+log_dir=${LOCAL_CI_ARTIFACTS:-$(mktemp -d)}   # step logs go to $log_dir/<step>.log
+[ -z "${LOCAL_CI_ARTIFACTS:-}" ] || cp -R build/zap "$LOCAL_CI_ARTIFACTS/"
+```
+
 Click Details on the `ci/local` check. It opens the run's report on the repo's `ci-reports`
 branch, with a table of the steps. The PR also gets one comment with the same table, which each
 later push edits.

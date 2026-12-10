@@ -9,7 +9,8 @@
 # commit's. It posts a pending status, then success or failure, with `gh api` on the repo's
 # origin. When GitHub doesn't have the commit yet, as from a pre-push hook, it posts only a pass,
 # in the background, once the push lands. --no-status, or LOCAL_CI_NO_STATUS=1, skips the statuses. The log goes to
-# ${XDG_CACHE_HOME:-~/.cache}/local-ci/<owner_repo>/<sha>.log. --branch names the commit's branch
+# ${XDG_CACHE_HOME:-~/.cache}/local-ci/<owner_repo>/<sha>.log. make sees LOCAL_CI_ARTIFACTS, a folder
+# for step logs and reports (#41): <sha>/ beside the log unless the caller set it. --branch names the commit's branch
 # when the checkout is detached, as in the worktree `local-ci serve` runs in. The report, the PR
 # comment and the default-branch check read it.
 #
@@ -68,6 +69,14 @@ repo=$(sed -E 's#^(https?://[^/]+/|git@[^:]+:|ssh://git@[^/]+/)##; s#\.git$##' <
 log_dir="${XDG_CACHE_HOME:-$HOME/.cache}/local-ci/${repo//\//_}"
 mkdir -p "$log_dir"
 log="$log_dir/$sha.log"
+# A folder for this run's step logs and reports, which make reads as LOCAL_CI_ARTIFACTS. A caller
+# such as local-ci-serve can pass its own; otherwise it's <sha>/ beside the log, emptied first.
+if [ -z "${LOCAL_CI_ARTIFACTS:-}" ]; then
+  LOCAL_CI_ARTIFACTS="$log_dir/$sha"
+  rm -rf "$LOCAL_CI_ARTIFACTS"
+fi
+mkdir -p "$LOCAL_CI_ARTIFACTS"
+export LOCAL_CI_ARTIFACTS
 
 report_url=""
 post() { # post <state> <description>
