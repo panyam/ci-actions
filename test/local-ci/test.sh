@@ -152,6 +152,12 @@ SH
 cat >"$fakecurl/launchctl" <<'SH'
 #!/usr/bin/env bash
 echo "launchctl $*" >>"$CURL_LOG"
+if [ "$1" = print ]; then
+  n=$(cat "$CURL_LOG.prints" 2>/dev/null || echo 0)
+  echo $((n + 1)) >"$CURL_LOG.prints"
+  [ "$n" -lt "${FAKE_LAUNCH_LINGER:-0}" ] && exit 0
+  exit 113
+fi
 SH
 chmod +x "$fakecurl/go" "$fakecurl/launchctl"
 agents=$(mktemp -d)
@@ -168,6 +174,11 @@ check "serve install loads the login item" 0 grep -qF "bootstrap gui/$(id -u) $p
 check "the login item runs the binary" 0 grep -qF "<string>$XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve</string>" "$plist"
 check "the login item keeps install's PATH" 0 grep -qF "<string>$fakecurl:" "$plist"
 check "the login item accepts the downloaded local-ci.sh" 0 grep -qF "<string>-runner-root</string><string>$XDG_CACHE_HOME/ci-actions</string>" "$plist"
+rm -f "$curls.prints"
+export FAKE_LAUNCH_LINGER=2
+check "serve install waits for the old service to go" 0 sv Darwin up install
+unset FAKE_LAUNCH_LINGER
+check "it loads the new service once launchd dropped the old" 0 test "$(grep '^launchctl' "$curls" | cut -d' ' -f2 | tr '\n' ' ')" = "bootout print print print bootstrap "
 check "serve install fails when the daemon never answers" 1 sv Darwin down install
 check "serve install elsewhere only builds" 0 sv Linux up install
 contains "serve install elsewhere says how to start it" "systemd user unit"
