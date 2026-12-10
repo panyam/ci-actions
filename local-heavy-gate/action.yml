@@ -1,0 +1,40 @@
+name: local-heavy-gate
+description: Says whether a commit's heavy checks already passed on a machine running local-ci-serve, so a release workflow can skip its own.
+
+inputs:
+  context:
+    description: The commit status to read. local-ci-serve's heavy runs post ci/local-heavy.
+    default: ci/local-heavy
+  sha:
+    description: The commit to read it on. Empty means the commit the workflow runs on.
+    default: ""
+  token:
+    description: A token that can read the repo's commit statuses.
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: "\"true\" when the status is success, so the heavy jobs can skip. \"false\" when it's missing, pending or failed, and they should run."
+    value: ${{ steps.read.outputs.skip }}
+  state:
+    description: The status's state, such as success or failure. Empty when the commit has none.
+    value: ${{ steps.read.outputs.state }}
+
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CONTEXT: ${{ inputs.context }}
+        SHA: ${{ inputs.sha || github.sha }}
+        REPO: ${{ github.repository }}
+      run: |
+        # The combined status holds the newest status per context.
+        state=$(gh api "repos/$REPO/commits/$SHA/status" --jq '.statuses[] | select(.context == env.CONTEXT) | .state' 2>/dev/null | head -1) || state=""
+        skip=false
+        [ "$state" = success ] && skip=true
+        echo "local-heavy-gate: $CONTEXT on ${SHA:0:12} is ${state:-missing}, skip=$skip"
+        echo "state=$state" >>"$GITHUB_OUTPUT"
+        echo "skip=$skip" >>"$GITHUB_OUTPUT"

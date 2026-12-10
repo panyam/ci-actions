@@ -196,6 +196,38 @@ Without the `user` scope, auto prints a hint once and still works. It switches o
 on GitHub fails to start, and switches back on the 1st of the month. Switching needs admin on the
 repo, since it changes a repo variable. `ci-mode local` or `ci-mode github` turns auto off.
 
+## 7b. Let merges, tags and heavy checks run locally (optional, local mode)
+
+These need the repo in `local` mode, with local-ci-serve running.
+
+**Merge through PRs with auto-merge.** In the repo's settings, turn on "Allow auto-merge", and add
+a branch protection rule on the default branch that requires the `ci/local` status. Leave
+"Do not allow bypassing" off, so `make tag-next` can push the version commit. Then open PRs with:
+
+```bash
+scripts/local-ci pr        # push, open the PR if needed, turn on auto-merge
+```
+
+**Tag passing merges.** Add a `tag-next` target. The daemon runs it after a pass on the default
+branch's head when no version tag points at it, with `LOCAL_CI_BRANCH` set. It should make the
+version commit and its tags, and push both. A repo released with dagbump:
+
+```make
+tag-next:
+	dagbump release --next-patch --no-github-release   # panyam/devloop#91
+```
+
+**Heavy checks on this machine.** Add `ci-heavy`, which runs the checks a release runs, and
+writes SARIF under `$LOCAL_CI_ARTIFACTS` for code scanning. For example, a CodeQL step that
+writes `$LOCAL_CI_ARTIFACTS/codeql/go.sarif`, then the repo's conformance suite.
+
+Then gate the release workflows' heavy jobs with `local-heavy-gate` (README), so a release whose
+commit passed "Run heavy here" skips them on GitHub.
+
+**Check runs.** Open http://localci:7317/setup/github-app once per machine, create the App, and
+install it on the repo. Each run then also posts a `local-ci` check run with its steps and
+annotations.
+
 ## 8. Write it down
 
 Add a line to the repo's CLAUDE.md or README: where CI lives (`make ci`, the groups), that

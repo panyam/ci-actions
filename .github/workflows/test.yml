@@ -460,6 +460,32 @@ jobs:
           grep -qP "^example\.invalid\tGET http://example\.invalid/" "$LOG"
           grep -qP "^example\.invalid:443\tCONNECT example\.invalid:443" "$LOG"
 
+  # The gate reads a status on this run's own commit. Each case posts its own context, so the
+  # cases don't see each other's.
+  local-heavy-gate:
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    strategy:
+      matrix:
+        include:
+          - {case: green, post: success, want: "true"}
+          - {case: failed, post: failure, want: "false"}
+          - {case: missing, post: "", want: "false"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Post the case's status
+        if: matrix.post != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/statuses/${{ github.sha }}" -f state=${{ matrix.post }} -f context=test/local-heavy-${{ matrix.case }}-${{ github.run_id }} -f description="local-heavy-gate test"
+      - id: gate
+        uses: ./local-heavy-gate
+        with:
+          context: test/local-heavy-${{ matrix.case }}-${{ github.run_id }}
+      - name: The gate answers ${{ matrix.want }}
+        run: '[ "${{ steps.gate.outputs.skip }}" = "${{ matrix.want }}" ] || { echo "skip=${{ steps.gate.outputs.skip }}, want ${{ matrix.want }}"; exit 1; }'
+
   local-ci:
     runs-on: ubuntu-latest
     steps:
