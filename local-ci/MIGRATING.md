@@ -204,12 +204,13 @@ repo, since it changes a repo variable. `ci-mode local` or `ci-mode github` turn
 
 These need the repo in `local` mode, with devci running.
 
-**Merge through PRs with auto-merge.** In the repo's settings, turn on "Allow auto-merge", and add
-a branch protection rule on the default branch that requires the `ci/local` status. Leave
-"Do not allow bypassing" off, so `make tag-next` can push the version commit. Then open PRs with:
+**Merge through PRs.** Add a branch protection rule on the default branch that requires the
+`ci/local` status. Leave "Do not allow bypassing" off, so `make tag-next` can push the version
+commit. Then open PRs with:
 
 ```bash
-scripts/local-ci pr        # push, open the PR if needed, turn on auto-merge
+scripts/local-ci pr          # push, open the PR if needed; someone reviews and merges it
+scripts/local-ci pr --auto   # also merge once ci/local is green (needs "Allow auto-merge")
 ```
 
 **Tag passing merges.** Add a `tag-next` target. The daemon runs it after a pass on the default
