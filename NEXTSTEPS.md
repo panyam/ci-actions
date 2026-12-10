@@ -5,8 +5,9 @@ Maintained by /checkpoint: one thread per branch, pruned when the branch merges.
 
 ## At a glance
 
-- main — PR 48 merged (#45, #46, #47) — next: release v0.4.0 and reinstall local-ci-serve
-- This run: created NEXTSTEPS.md for the staged local-ci flow.
+- main — PR 49 merged, unreleased — next: release v0.4.1 and reinstall local-ci-serve
+- This run: v0.4.0 released (#45, #46, #47); the GitHub App is created and installed; PR 49
+  merged.
 
 ## Across threads
 
@@ -16,15 +17,13 @@ Maintained by /checkpoint: one thread per branch, pruned when the branch merges.
 
 ## main
 
-- **Last touched**: 2026-12-09 22:00 (Srirams-MacBook-Pro:~/newstack/ci-actions)
-- **Ticket**: #45, #46, #47 (PR 48, merged as 6308ea5)
-- **Why**: merges, tags and heavy checks for local-mode repos run on this machine, with GitHub
-  holding PRs, review and releases.
-- **Where it stopped**: the code is merged but not released. The live daemon still runs v0.3.3.
-- **Next action**: tag v0.4.0 (README's `local-heavy-gate@v0.4.0` line expects it), then
-  `local-ci/serve.sh install` from the tag.
-- **Then**: create the App at http://localci:7317/setup/github-app and install it on the three
-  repos; one PR per repo for `ci-heavy` and the gate jobs; `tag-next` once panyam/devloop#91
+- **Last touched**: 2026-12-10 08:10 (Srirams-MacBook-Pro:~/newstack/ci-actions)
+- **Ticket**: PR 49 (the watcher skipped a repo whose newest job ran in a removed worktree)
+- **Where it stopped**: v0.4.0 runs on this Mac. PR 49 is merged but not released, so oneauth's
+  main isn't watched yet. The App `local-ci-srirams-mbp` is installed on the three repos and
+  loaded by the daemon.
+- **Next action**: tag v0.4.1, then `local-ci/serve.sh install` from the tag.
+- **Then**: one PR per repo for `ci-heavy` and the gate jobs; `tag-next` once panyam/devloop#91
   ships `dagbump release --next-patch --no-github-release`.
 - **Open questions**: the repo settings (allow auto-merge, require `ci/local` on main, admins not
   enforced so `tag-next` can push) wait on the owner's OK.
