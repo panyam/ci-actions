@@ -44,7 +44,10 @@ a reusable workflow under `.github/workflows/`. README.md documents every action
 
 - local-ci-serve is Go (`local-ci/serve`, `local-ci/cmd/local-ci-serve`) with no dependencies
   outside the standard library. Its tests build throwaway repos with a fake `local-ci.sh`, and
-  `e2e_test.go` pushes through the real hook (#39).
+  `e2e_test.go` pushes through the real hook (#39). GitHub sits behind the `GitHub` interface
+  (fake: `fakeGH`); the App's REST calls go to `App.API`, which tests point at `httptest`.
+- Job kinds: push (the hook's runner, allowlisted), main (the watcher's, runs the commit's
+  `scripts/local-ci`) and heavy (`make ci-heavy`, own lane, posts `ci/local-heavy`) (#45, #47).
 
 - local-ci scripts run under macOS's bash 3.2. Don't use `;;&`, associative arrays, `${x,,}`, or
   `"${arr[@]}"` on an empty array under `set -u`. BSD awk rejects a newline in a `-v` value (#36).

@@ -233,7 +233,36 @@ Runs a repo's whole CI on your machine when GitHub can't run its jobs, for examp
   - Anything that reaches `/enqueue` picks the script it runs, so the daemon guards it three ways. It listens on loopback only. It answers only requests addressed to `127.0.0.1`, `localhost`, `localci` or `local-ci`, so a web page can't reach it through a domain that resolves to 127.0.0.1. `/enqueue` requires `Content-Type: application/json`, which a browser won't send cross-origin without a preflight. And it runs only a `local-ci.sh` under `~/.cache/ci-actions`, where `scripts/local-ci` downloads ci-actions. `-runner-root <dir>` adds a folder, such as a ci-actions checkout used with `LOCAL_CI_HOME`.
   - `state.json` under `~/.cache/local-ci/serve` keeps the runs, and a restart runs unfinished ones again. It keeps the newest 500 finished runs (`-keep`), and an older run's log and artifacts folder go with it. `status` lists unfinished runs. `stop` unloads the daemon, and pushes run inline again.
 
+  - The daemon also watches the default branch of each repo it has run, when the repo's `CI_MODE` is `local` (#45). Every minute (`-watch-every`) it reads the branch's head from GitHub, and a head with no run yet gets one, run with the commit's own `scripts/local-ci`. So the merge commits GitHub makes get a run, and ten merges while the daemon was stopped get one run on the newest. A head with a version tag whose parent passed is recorded as skipped, with a green `ci/local`: it's the version commit `make tag-next` pushed.
+  - After a run on the default branch passes, when the commit is still the head on origin and no version tag points at it, the daemon runs the commit's `make tag-next` in a fresh worktree, with `LOCAL_CI_BRANCH` set. The target makes the version commit and its tags and pushes them. A repo without the target isn't tagged. The run page shows the tags, or why nothing was tagged, with the target's log.
+  - With a GitHub App, each run also posts a `local-ci` check run (#46): the step table, each failed step's last 40 lines, and annotations in the PR's diff from `path:line` findings and Go test failures. GitHub's Checks API takes only an App's token. http://localci:7317/setup/github-app creates a private App with checks: write and no webhook through GitHub's manifest flow, and saves its ID and key under `~/.cache/local-ci/serve/app` with mode 0600. Install the App on the repos it should post to. The `ci/local` status still posts, so branch protection that requires it keeps working without the App.
+  - A run page's "Run heavy here" button runs the commit's `make ci-heavy` on this machine (#47). The heavy run posts `ci/local-heavy` and a `local-ci heavy` check run, without touching the light run's PR comment or report. Heavy runs go one at a time in a lane of their own, so light runs never wait behind them. Every `.sarif` file a heavy run leaves in `$LOCAL_CI_ARTIFACTS` uploads to code scanning on the run's branch, so local CodeQL alerts land in the Security tab.
+- `pr [--no-auto] [gh pr create flags]` pushes the branch, opens its PR into the default branch with `gh pr create --fill` unless one is open, and turns on auto-merge with a merge commit (#45). With branch protection requiring `ci/local`, GitHub merges once the daemon's run is green.
+
 The `local-ci` job in `test.yml` runs `test/local-ci/test.sh`, which drives every command in throwaway repos. The `local-ci-serve` job runs the daemon's Go tests, including one that pushes through the real hook.
+
+## local-heavy-gate
+
+Says whether a commit's heavy checks already passed on a machine running local-ci-serve, so a release workflow can skip its own (#47).
+
+```yaml
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+    steps:
+      - id: gate
+        uses: panyam/ci-actions/local-heavy-gate@v0.4.0
+  codeql:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
+    # ...
+```
+
+- `skip` is `true` only when the commit's `ci/local-heavy` status is success. Missing, pending or failed means the heavy jobs run on GitHub, as before.
+- `context` (default `ci/local-heavy`) names another status. `sha` (default the workflow's commit) reads another commit.
+- `state` outputs the status's state, empty when the commit has none.
 
 ## npm-publish (reusable workflow)
 
