@@ -158,7 +158,7 @@ To stop the push from waiting on `make ci`, run the daemon. It serves every repo
 so this happens once per machine, from any repo on local-ci:
 
 ```bash
-scripts/local-ci serve install      # builds local-ci-serve and starts it at login (macOS)
+scripts/local-ci serve install      # installs devci and starts it at login (macOS)
 git push                            # returns at once; the push prints the run's page
 scripts/local-ci serve status       # lists unfinished runs
 ```
@@ -202,7 +202,7 @@ repo, since it changes a repo variable. `ci-mode local` or `ci-mode github` turn
 
 ## 7b. Let merges, tags and heavy checks run locally (optional, local mode)
 
-These need the repo in `local` mode, with local-ci-serve running.
+These need the repo in `local` mode, with devci running.
 
 **Merge through PRs with auto-merge.** In the repo's settings, turn on "Allow auto-merge", and add
 a branch protection rule on the default branch that requires the `ci/local` status. Leave
