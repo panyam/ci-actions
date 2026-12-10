@@ -508,20 +508,23 @@ check "the index names the branch" 0 git -C "$rorigin" show ci-reports:README.md
 contains "the index row has --branch" "| \`feature\` |"
 git -C "$rp" checkout -q main
 
-# pr.sh against the fake gh: a branch with no PR gets one and auto-merge, one with a PR gets
-# auto-merge only, and the default branch is refused.
+# pr.sh against the fake gh: a branch with no PR gets one, one with a PR keeps it, auto-merge
+# only comes with --auto, and the default branch is refused.
 prclone=$(mktemp -d); git clone -q "$origin" "$prclone"
 git -C "$prclone" config user.email t@example.com; git -C "$prclone" config user.name t
 git -C "$prclone" remote set-head origin main
 git -C "$prclone" checkout -q -b feature && git -C "$prclone" commit -q --allow-empty -m feature
-fresh; check "pr opens a PR and turns on auto-merge" 0 bash -c "cd $prclone && PATH=$fake:\$PATH FAKE_LOG=$calls FAKE_NO_PR=1 $here/pr.sh --title t"
+fresh; check "pr opens a PR" 0 bash -c "cd $prclone && PATH=$fake:\$PATH FAKE_LOG=$calls FAKE_NO_PR=1 $here/pr.sh --title t"
 called "pr creates the PR into main" "pr create --base main --head feature --fill --title t"
+not_called "pr leaves auto-merge off by default" "pr merge"
+fresh; check "pr --auto turns on auto-merge" 0 bash -c "cd $prclone && PATH=$fake:\$PATH FAKE_LOG=$calls FAKE_NO_PR=1 $here/pr.sh --auto --title t"
+called "pr --auto passes the rest to gh pr create" "pr create --base main --head feature --fill --title t"
 called "pr turns on auto-merge for the new PR" "pr merge 402 --auto --merge"
 check "the branch reached origin" 0 git -C "$origin" rev-parse -q --verify refs/heads/feature
 fresh; check "pr reuses an open PR" 0 bash -c "cd $prclone && PATH=$fake:\$PATH FAKE_LOG=$calls $here/pr.sh"
 not_called "no second PR" "pr create"
-called "auto-merge on the open PR" "pr merge 401 --auto --merge"
-fresh; check "pr --no-auto leaves auto-merge off" 0 bash -c "cd $prclone && PATH=$fake:\$PATH FAKE_LOG=$calls $here/pr.sh --no-auto"
+not_called "no auto-merge on the open PR" "pr merge"
+fresh; check "pr --no-auto still works" 0 bash -c "cd $prclone && PATH=$fake:\$PATH FAKE_LOG=$calls $here/pr.sh --no-auto"
 not_called "no auto-merge" "pr merge"
 git -C "$prclone" checkout -q main
 check "pr refuses the default branch" 2 bash -c "cd $prclone && PATH=$fake:\$PATH $here/pr.sh"
