@@ -75,7 +75,7 @@ check "ci-mode refuses an unknown mode" 2 "$here/ci-mode.sh" --dry-run sideways 
 # pre-push: git passes "<local ref> <local sha> <remote ref> <remote sha>" on stdin.
 push() { # push <repo> <mode> <ref> [sha]
   local d=$1 mode=$2 ref=$3 sha=${4:-$(git -C "$1" rev-parse HEAD)}
-  (cd "$d" && echo "$ref $sha refs/heads/x $zero" | CI_MODE=$mode LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
+  (cd "$d" && echo "$ref $sha $ref $zero" | CI_MODE=$mode LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
 }
 check "pre-push runs local-ci in local mode" 0 push "$pre" local refs/heads/main
 contains "pre-push ran make ci" "ran-ci"
@@ -93,7 +93,7 @@ check "pre-push skips the ci-reports branch" 0 push "$fail" local refs/heads/ci-
 # still see that repo, not the one being pushed.
 other_head=$(git -C "$other" rev-parse HEAD)
 nested=$(repo "ci:\n\ttest \"\$\$(git -C $other rev-parse HEAD)\" = $other_head\n")
-check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
+check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/main $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
 
 # pre-push hands commits to local-ci-serve, through a fake curl (#39). FAKE_SERVE=up answers
 # /health and /enqueue, down answers neither, and refuse answers only /health. CURL_LOG records
@@ -119,7 +119,7 @@ spush() { # spush <repo> <FAKE_SERVE> [ref...]: pushes HEAD on each ref in local
   local d=$1 serve=$2; shift 2
   local sha; sha=$(git -C "$d" rev-parse HEAD)
   : >"$curls"; : >"$curls.body"
-  (cd "$d" && for ref in "${@:-refs/heads/main}"; do echo "$ref $sha refs/heads/x $zero"; done |
+  (cd "$d" && for ref in "${@:-refs/heads/main}"; do echo "${LOCAL_REF:-$ref} $sha $ref $zero"; done |
     PATH="$fakecurl:$PATH" CURL_LOG=$curls FAKE_SERVE=$serve LOCAL_CI_SERVE=http://serve CI_MODE=local LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
 }
 check "pre-push queues on local-ci-serve" 0 spush "$fail" up refs/heads/feature
@@ -127,6 +127,10 @@ contains "pre-push says where the run is" "queued $(git -C "$fail" rev-parse HEA
 lacks "pre-push doesn't run make ci itself" "broke"
 check "the request names the commit" 0 jq -e --arg sha "$(git -C "$fail" rev-parse HEAD)" --arg dir "$(cd "$fail" && pwd -P)" \
   '.sha == $sha and .branch == "feature" and (.runner | endswith("local-ci/local-ci.sh")) and (.dir | . == $dir or endswith($dir))' "$curls.body"
+LOCAL_REF=HEAD check "git push origin HEAD:main queues on main" 0 spush "$fail" up refs/heads/main
+check "the request names main, not HEAD" 0 jq -e '.branch == "main"' "$curls.body"
+LOCAL_REF=HEAD check "git push origin HEAD:ci-reports skips the hook" 0 spush "$fail" up refs/heads/ci-reports
+check "no enqueue for HEAD:ci-reports" 0 test ! -s "$curls.body"
 check "pre-push queues a commit once for two refs" 0 spush "$pass" up refs/heads/main refs/heads/other
 check "one enqueue call" 0 test "$(grep -c /enqueue "$curls")" = 1
 check "pre-push runs make ci when local-ci-serve is down" 0 spush "$pass" down
@@ -137,62 +141,35 @@ check "pre-push runs make ci when local-ci-serve refuses" 0 spush "$pass" refuse
 contains "pre-push says it fell back" "didn't take"
 contains "the fallback ran make ci" "ran-ci"
 : >"$curls"
-check "LOCAL_CI_SERVE=off skips the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up LOCAL_CI_SERVE=off CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
+check "LOCAL_CI_SERVE=off skips the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/main $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up LOCAL_CI_SERVE=off CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
 check "no curl call with LOCAL_CI_SERVE=off" 0 test ! -s "$curls"
 : >"$curls"
-check "github mode doesn't ask the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up CI_MODE=github $here/pre-push origin url"
+check "github mode doesn't ask the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/main $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up CI_MODE=github $here/pre-push origin url"
 check "no curl call in github mode" 0 test ! -s "$curls"
 
-# serve.sh, with a fake go that writes a stub binary and a fake launchctl that records calls.
+# serve.sh, with a fake go whose install writes a fake devci that records its arguments.
 cat >"$fakecurl/go" <<'SH'
 #!/usr/bin/env bash
 echo "go $*" >>"$CURL_LOG"
-[ "$1 $2" = "build -o" ] && printf '#!/bin/sh\n' >"$3" && chmod +x "$3"
+[ "$1" = install ] || exit 1
+printf '#!/bin/sh\necho "devci $*" >>"%s"\n' "$CURL_LOG" >"$GOBIN/devci"
+chmod +x "$GOBIN/devci"
 SH
-cat >"$fakecurl/launchctl" <<'SH'
-#!/usr/bin/env bash
-echo "launchctl $*" >>"$CURL_LOG"
-if [ "$1" = print ]; then
-  n=$(cat "$CURL_LOG.prints" 2>/dev/null || echo 0)
-  echo $((n + 1)) >"$CURL_LOG.prints"
-  [ "$n" -lt "${FAKE_LAUNCH_LINGER:-0}" ] && exit 0
-  exit 113
-fi
-SH
-chmod +x "$fakecurl/go" "$fakecurl/launchctl"
-agents=$(mktemp -d)
-sv() { # sv <os> <FAKE_SERVE> <args...>: runs serve.sh with the fakes
-  local os=$1 up=$2; shift 2
+chmod +x "$fakecurl/go"
+sv() { # sv <args...>: runs serve.sh with the fake go
   : >"$curls"
-  PATH="$fakecurl:$PATH" CURL_LOG=$curls FAKE_SERVE=$up LOCAL_CI_OS=$os LOCAL_CI_LAUNCH_AGENTS=$agents LOCAL_CI_SERVE=http://serve "$here/serve.sh" "$@"
+  PATH="$fakecurl:$PATH" CURL_LOG=$curls "$here/serve.sh" "$@"
 }
-plist=$agents/com.github.panyam.local-ci-serve.plist
-check "serve install on macOS" 0 sv Darwin up install
-contains "serve install says it's running" "running at http://serve"
-check "serve install builds into the cache" 0 grep -qF "go build -o $XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve ./local-ci/cmd/local-ci-serve" "$curls"
-check "serve install loads the login item" 0 grep -qF "bootstrap gui/$(id -u) $plist" "$curls"
-check "the login item runs the binary" 0 grep -qF "<string>$XDG_CACHE_HOME/local-ci/serve/bin/local-ci-serve</string>" "$plist"
-check "the login item keeps install's PATH" 0 grep -qF "<string>$fakecurl:" "$plist"
-check "the login item accepts the downloaded local-ci.sh" 0 grep -qF "<string>-runner-root</string><string>$XDG_CACHE_HOME/ci-actions</string>" "$plist"
-rm -f "$curls.prints"
-export FAKE_LAUNCH_LINGER=2
-check "serve install waits for the old service to go" 0 sv Darwin up install
-unset FAKE_LAUNCH_LINGER
-check "it loads the new service once launchd dropped the old" 0 test "$(grep '^launchctl' "$curls" | cut -d' ' -f2 | tr '\n' ' ')" = "bootout print print print bootstrap "
-check "serve install fails when the daemon never answers" 1 sv Darwin down install
-check "serve install elsewhere only builds" 0 sv Linux up install
-contains "serve install elsewhere says how to start it" "systemd user unit"
-check "no launchctl outside macOS" 0 bash -c "! grep -q launchctl $curls"
-check "serve status lists unfinished runs" 0 sv Darwin up status
-contains "serve status counts them" "running at http://serve, 1 unfinished"
-contains "serve status names the run" "#3 panyam/fake feature bbbbbbbbbbbb running"
-lacks "serve status leaves out finished runs" "#4"
-check "serve status when down" 1 sv Darwin down status
-contains "serve status says not running" "not running at http://serve"
-check "serve stop" 0 sv Darwin up stop
-check "serve stop unloads the login item" 0 grep -qF "bootout gui/$(id -u)/com.github.panyam.local-ci-serve" "$curls"
-check "serve stop removes the plist" 0 test ! -e "$plist"
-check "serve refuses an unknown command" 2 sv Darwin up restart
+check "serve status before install" 1 env PATH="$fakecurl:/usr/bin:/bin" CURL_LOG=$curls "$here/serve.sh" status
+contains "serve status says how to install" "devci isn't installed"
+check "serve install" 0 sv install
+check "serve install installs devci at its pinned version" 0 grep -qE "^go install github.com/panyam/devloop/cmd/devci@v[0-9]+\.[0-9]+\.[0-9]+$" "$curls"
+check "serve install runs devci install" 0 grep -qx "devci install" "$curls"
+check "serve status runs devci status" 0 sv status
+check "devci got status" 0 grep -qx "devci status" "$curls"
+check "serve stop runs devci stop" 0 sv stop
+check "devci got stop" 0 grep -qx "devci stop" "$curls"
+check "serve refuses an unknown command" 2 sv restart
 
 # check-workflows.sh, against workflow folders written here.
 wf() { # wf <file> <body>: writes a workflow into a fresh folder, printed as the folder
@@ -420,7 +397,7 @@ git -C "$auto" remote add origin git@github.com:panyam/fake.git
 calls=$fake/calls
 fresh() { rm -f "$XDG_CACHE_HOME"/local-ci/minutes-* "$XDG_CACHE_HOME"/local-ci/owner-type-*; : >"$calls"; : >"$calls.body"; }
 apush() { # apush [VAR=value...]: pushes $auto's HEAD with those fake gh settings
-  (cd "$auto" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/x $zero" |
+  (cd "$auto" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/main $zero" |
     env -u CI_MODE PATH="$fake:$PATH" FAKE_LOG="$calls" LOCAL_CI_NO_STATUS=1 "$@" "$here/pre-push" origin url)
 }
 called() { # called <name> <text>: the fake gh saw a call containing <text>

@@ -5,26 +5,24 @@ Maintained by /checkpoint: one thread per branch, pruned when the branch merges.
 
 ## At a glance
 
-- main — PR 51 merged (#50), unreleased — next: release v0.4.2, reinstall, re-run oneauth's run 13
-- This run: v0.4.1 released (PR 49); PR 51 merged: the pipeline page, PR comments, Re-run and
-  the sortable run list.
+- devci-moved: the daemon moved to panyam/devloop as devci (devloop PR 95, v0.7.0). This
+  branch removes the Go code, makes `serve.sh` install devci, and fixes the hook's branch for
+  `git push origin HEAD:main`. Next: merge, release v0.6.0.
 
 ## Across threads
 
-- goapplib, servicekit and oneauth run in `CI_MODE=local`; local-ci-serve on Srirams-MacBook-Pro
-  runs their CI (http://localci:7317). Its release flow: tag every passing merge to main, then a
-  GitHub Release on the newest tag runs the heavy checks.
-
-## main
-
-- **Last touched**: 2026-12-10 08:50 (Srirams-MacBook-Pro:~/newstack/ci-actions)
-- **Ticket**: #50 (PR 51, merged as b4a4e62)
-- **Where it stopped**: v0.4.1 runs on this Mac and watches all three repos. PR 51 is merged but
-  not released. oneauth's main is red: run 13 failed at its Datastore step because Docker
-  wasn't running.
-- **Next action**: tag v0.4.2 and `local-ci/serve.sh install` from it; start Docker, then Re-run
-  run 13. The pipeline comments start with PRs merged after v0.4.2 first runs.
-- **Then**: one PR per repo for `ci-heavy` and the gate jobs; `tag-next` once panyam/devloop#91
-  ships `dagbump release --next-patch --no-github-release`.
-- **Open questions**: the repo settings (allow auto-merge, require `ci/local` on main, admins not
+- 11 repos run in `CI_MODE=local` (goapplib, servicekit, oneauth, devloop, tlex, goutils,
+  gocurrent, templar, megh, massrelay, declaire). devci on Srirams-MacBook-Pro runs their CI
+  (http://localci:7317). Work on the daemon happens in devloop now.
+- Next migrations: mcpkit, chakra, jaala, then agni.
+- Open questions: the repo settings (allow auto-merge, require `ci/local` on main, admins not
   enforced so `tag-next` can push) wait on the owner's OK.
+
+## devci-moved
+
+- **Last touched**: 2026-12-10 (Srirams-MacBook-Pro:~/newstack/ci-actions-devci)
+- **Where it stopped**: the PR is open. devci v0.7.0 already runs on this Mac (`devci install`
+  replaced local-ci-serve's agent and kept all 32 runs).
+- **Next action**: merge, then tag v0.6.0 and bump repos' `rev` when convenient. Only `serve.sh`
+  and the hook changed, so bumps can wait.
+- **Then**: the cross-repo tree view in devloop. Move issue 56 (SQLite history) to devloop.

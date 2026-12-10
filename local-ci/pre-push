@@ -24,11 +24,12 @@ root=$(git rev-parse --show-toplevel)
 
 zero=0000000000000000000000000000000000000000
 shas=() branches=()
-while read -r local_ref local_sha _remote_ref _remote_sha; do
-  case "$local_ref" in refs/tags/* | refs/heads/pr-assets | refs/heads/pr-assets/* | refs/heads/ci-reports) continue ;; esac
+# The remote ref names the branch on origin. The local ref can be HEAD, as in `git push origin HEAD:main`.
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in refs/tags/* | refs/heads/pr-assets | refs/heads/pr-assets/* | refs/heads/ci-reports) continue ;; esac
   [ "$local_sha" = "$zero" ] && continue
   shas+=("$local_sha")
-  branches+=("${local_ref#refs/heads/}")
+  branches+=("${remote_ref#refs/heads/}")
 done
 [ ${#shas[@]} -gt 0 ] || exit 0
 
