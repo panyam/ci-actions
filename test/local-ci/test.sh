@@ -75,7 +75,7 @@ check "ci-mode refuses an unknown mode" 2 "$here/ci-mode.sh" --dry-run sideways 
 # pre-push: git passes "<local ref> <local sha> <remote ref> <remote sha>" on stdin.
 push() { # push <repo> <mode> <ref> [sha]
   local d=$1 mode=$2 ref=$3 sha=${4:-$(git -C "$1" rev-parse HEAD)}
-  (cd "$d" && echo "$ref $sha refs/heads/x $zero" | CI_MODE=$mode LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
+  (cd "$d" && echo "$ref $sha $ref $zero" | CI_MODE=$mode LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
 }
 check "pre-push runs local-ci in local mode" 0 push "$pre" local refs/heads/main
 contains "pre-push ran make ci" "ran-ci"
@@ -93,7 +93,7 @@ check "pre-push skips the ci-reports branch" 0 push "$fail" local refs/heads/ci-
 # still see that repo, not the one being pushed.
 other_head=$(git -C "$other" rev-parse HEAD)
 nested=$(repo "ci:\n\ttest \"\$\$(git -C $other rev-parse HEAD)\" = $other_head\n")
-check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
+check "pre-push clears git's hook variables" 0 bash -c "cd $nested && export GIT_DIR=$nested/.git GIT_INDEX_FILE=$nested/.git/index && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/main $zero\" | CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
 
 # pre-push hands commits to local-ci-serve, through a fake curl (#39). FAKE_SERVE=up answers
 # /health and /enqueue, down answers neither, and refuse answers only /health. CURL_LOG records
@@ -119,7 +119,7 @@ spush() { # spush <repo> <FAKE_SERVE> [ref...]: pushes HEAD on each ref in local
   local d=$1 serve=$2; shift 2
   local sha; sha=$(git -C "$d" rev-parse HEAD)
   : >"$curls"; : >"$curls.body"
-  (cd "$d" && for ref in "${@:-refs/heads/main}"; do echo "$ref $sha refs/heads/x $zero"; done |
+  (cd "$d" && for ref in "${@:-refs/heads/main}"; do echo "${LOCAL_REF:-$ref} $sha $ref $zero"; done |
     PATH="$fakecurl:$PATH" CURL_LOG=$curls FAKE_SERVE=$serve LOCAL_CI_SERVE=http://serve CI_MODE=local LOCAL_CI_NO_STATUS=1 "$here/pre-push" origin url)
 }
 check "pre-push queues on local-ci-serve" 0 spush "$fail" up refs/heads/feature
@@ -127,6 +127,10 @@ contains "pre-push says where the run is" "queued $(git -C "$fail" rev-parse HEA
 lacks "pre-push doesn't run make ci itself" "broke"
 check "the request names the commit" 0 jq -e --arg sha "$(git -C "$fail" rev-parse HEAD)" --arg dir "$(cd "$fail" && pwd -P)" \
   '.sha == $sha and .branch == "feature" and (.runner | endswith("local-ci/local-ci.sh")) and (.dir | . == $dir or endswith($dir))' "$curls.body"
+LOCAL_REF=HEAD check "git push origin HEAD:main queues on main" 0 spush "$fail" up refs/heads/main
+check "the request names main, not HEAD" 0 jq -e '.branch == "main"' "$curls.body"
+LOCAL_REF=HEAD check "git push origin HEAD:ci-reports skips the hook" 0 spush "$fail" up refs/heads/ci-reports
+check "no enqueue for HEAD:ci-reports" 0 test ! -s "$curls.body"
 check "pre-push queues a commit once for two refs" 0 spush "$pass" up refs/heads/main refs/heads/other
 check "one enqueue call" 0 test "$(grep -c /enqueue "$curls")" = 1
 check "pre-push runs make ci when local-ci-serve is down" 0 spush "$pass" down
@@ -137,10 +141,10 @@ check "pre-push runs make ci when local-ci-serve refuses" 0 spush "$pass" refuse
 contains "pre-push says it fell back" "didn't take"
 contains "the fallback ran make ci" "ran-ci"
 : >"$curls"
-check "LOCAL_CI_SERVE=off skips the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up LOCAL_CI_SERVE=off CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
+check "LOCAL_CI_SERVE=off skips the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/main $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up LOCAL_CI_SERVE=off CI_MODE=local LOCAL_CI_NO_STATUS=1 $here/pre-push origin url"
 check "no curl call with LOCAL_CI_SERVE=off" 0 test ! -s "$curls"
 : >"$curls"
-check "github mode doesn't ask the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/x $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up CI_MODE=github $here/pre-push origin url"
+check "github mode doesn't ask the daemon" 0 bash -c "cd $pass && echo \"refs/heads/main \$(git rev-parse HEAD) refs/heads/main $zero\" | PATH=$fakecurl:\$PATH CURL_LOG=$curls FAKE_SERVE=up CI_MODE=github $here/pre-push origin url"
 check "no curl call in github mode" 0 test ! -s "$curls"
 
 # serve.sh, with a fake go that writes a stub binary and a fake launchctl that records calls.
@@ -420,7 +424,7 @@ git -C "$auto" remote add origin git@github.com:panyam/fake.git
 calls=$fake/calls
 fresh() { rm -f "$XDG_CACHE_HOME"/local-ci/minutes-* "$XDG_CACHE_HOME"/local-ci/owner-type-*; : >"$calls"; : >"$calls.body"; }
 apush() { # apush [VAR=value...]: pushes $auto's HEAD with those fake gh settings
-  (cd "$auto" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/x $zero" |
+  (cd "$auto" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/main $zero" |
     env -u CI_MODE PATH="$fake:$PATH" FAKE_LOG="$calls" LOCAL_CI_NO_STATUS=1 "$@" "$here/pre-push" origin url)
 }
 called() { # called <name> <text>: the fake gh saw a call containing <text>
