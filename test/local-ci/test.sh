@@ -199,7 +199,7 @@ wf() { # wf <file> <body>: writes a workflow into a fresh folder, printed as the
   local d; d=$(mktemp -d); printf '%b' "$2" >"$d/$1"; echo "$d"
 }
 node_major=$(node --version | grep -oE '[0-9]+' | head -1)
-good=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: $node_major\n      - run: make ci-go\n      - name: UI\n        run: make ci\n")
+good=$(wf ci.yml "jobs:\n  t:\n    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: $node_major\n      - run: make ci-go\n      - name: UI\n        run: make ci\n")
 check "check-workflows passes make ci and make ci-<group>" 0 "$here/check-workflows.sh" --dir "$good"
 stray=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: go test ./...\n")
 check "check-workflows rejects another command" 1 "$here/check-workflows.sh" --dir "$stray"
@@ -209,9 +209,19 @@ check "check-workflows lists every bad step" 1 "$here/check-workflows.sh" --dir 
 check "check-workflows indents the second step too" 0 grep -qE '^  .+ci.yml:5:      - run: go vet' <<<"$LAST_OUT"
 block=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: |\n          make ci-go\n")
 check "check-workflows rejects a run block" 1 "$here/check-workflows.sh" --dir "$block"
-old_node=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 14\n      - run: make ci\n")
+old_node=$(wf ci.yml "jobs:\n  t:\n    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 14\n      - run: make ci\n")
 check "check-workflows rejects another Node major" 1 "$here/check-workflows.sh" --dir "$old_node"
 contains "check-workflows names both versions" "node 14"
+unguarded=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: make ci-go\n  u:\n    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork\n    steps:\n      - run: make ci-web\n")
+check "check-workflows wants the local-mode guard" 1 "$here/check-workflows.sh" --dir "$unguarded"
+contains "check-workflows names the unguarded job" "ci.yml:2: t"
+lacks "check-workflows passes the guarded job" ": u"
+noforks=$(wf ci.yml "jobs:\n  t:\n    if: vars.CI_MODE != 'local'\n    steps:\n      - run: make ci-go\n")
+check "check-workflows wants forks to run on GitHub" 1 "$here/check-workflows.sh" --dir "$noforks"
+more=$(wf ci.yml "on:\n  push:\njobs:\n  t:\n    if: (vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork) \&\& github.event_name == 'push'\n    steps:\n      - run: make ci-zap\n")
+check "check-workflows passes a guard with more conditions" 0 "$here/check-workflows.sh" --dir "$more"
+setup=$(wf ci.yml "jobs:\n  lint:\n    steps:\n      - uses: actions/checkout@v4\n")
+check "check-workflows leaves jobs that run no make ci alone" 0 "$here/check-workflows.sh" --dir "$setup"
 exempt=$(wf publish.yml "# local-ci: github-only. npm trusted publishing needs GitHub's OIDC token.\njobs:\n  p:\n    steps:\n      - run: npm publish\n")
 check "check-workflows skips a github-only workflow" 0 "$here/check-workflows.sh" --dir "$exempt"
 
