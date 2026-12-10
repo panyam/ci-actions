@@ -452,7 +452,7 @@ contains "minutes says how many minutes" "used 1900 of 2000"
 
 # local-ci.sh publishes a report to origin's ci-reports branch and links the status to it (#33).
 rorigin=$(mktemp -d); git -C "$rorigin" init -q --bare -b main
-rp=$(repo 'ci:\n\t@echo "ci: go pass, 12s"\n\t@echo "ci: web pass, 30s (221 browser checks)"\n\t@echo local-ci-summary: 3 Go tests\n')
+rp=$(repo 'ci:\n\t@echo "ci: go start"\n\t@echo "ci: go pass, 12s"\n\t@echo "ci: web start"\n\t@echo "ci: web pass, 30s (221 browser checks)"\n\t@echo local-ci-summary: 3 Go tests\n')
 git -C "$rp" remote add origin "$rorigin"
 rsha=$(git -C "$rp" rev-parse HEAD)
 fresh; check "local-ci publishes a report" 0 bash -c "cd $rp && PATH=$fake:\$PATH FAKE_LOG=$calls $here/local-ci.sh"
@@ -462,10 +462,13 @@ check "the report is on ci-reports" 0 git -C "$rorigin" show "ci-reports:$rsha.m
 contains "the report has the step table" "| go | pass | 12s |"
 contains "the report keeps a step's details" "| web | pass | 30s (221 browser checks) |"
 contains "the report has the summary" "3 Go tests"
+lacks "a start line makes no row" "| start |"
+check "one row per step" 0 test "$(git -C "$rorigin" show "ci-reports:$rsha.md" | grep -c '^| go |')" = 1
 lacks "a passing report has no log tail" "Last 50 lines"
 called "the report goes into a new PR comment" "issues/401/comments -F body=@"
 check "the comment starts with the marker" 0 grep -qF "<!-- local-ci report -->" "$calls.body"
 check "the comment has the step table" 0 grep -qF "| go | pass | 12s |" "$calls.body"
+check "the comment has no start row" 1 grep -qF "| start |" "$calls.body"
 check "the comment links the report" 0 grep -qF "blob/ci-reports/$rsha.md" "$calls.body"
 check "the checkout stays on its branch" 0 test "$(git -C "$rp" symbolic-ref --short HEAD)" = main
 printf '%b' 'ci:\n\t@echo "ci: go FAIL, 4s"\n\t@echo secret-free-tail; exit 3\n' >"$rp/Makefile"

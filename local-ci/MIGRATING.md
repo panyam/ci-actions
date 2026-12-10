@@ -44,6 +44,28 @@ ci-go:
 - A command the workflow runs to set up the checkout, like cloning a sibling repo, belongs in the
   repo's `make deps`, and `ci-<group>` calls it. That's where notation's two runs had drifted.
 
+- Have each step print `ci: <step> start` before it runs and `ci: <step> pass|FAIL, <details>`
+  when it ends, with its output in `<step>.log` (#58). The report and the PR comment build their
+  step table from the pass and FAIL lines. devci's run page also uses the start lines, to show the
+  running step and follow its log. A `step()` in `ci.sh` that does both:
+
+  ```bash
+  log_dir=${LOCAL_CI_ARTIFACTS:-$(mktemp -d)}
+  failed=0
+  step() { # step <name> <command...>
+    local name=$1; shift
+    local start=$SECONDS
+    echo "ci: $name start"
+    if "$@" >"$log_dir/$name.log" 2>&1; then
+      echo "ci: $name pass, $((SECONDS - start))s"
+    else
+      echo "ci: $name FAIL, $((SECONDS - start))s. Log: $log_dir/$name.log" >&2
+      tail -20 "$log_dir/$name.log" | sed 's/^/  /' >&2
+      failed=1
+    fi
+  }
+  ```
+
 - Have `make ci` print one `local-ci-summary: <text>` line at the end, such as
   `local-ci-summary: 214 Go tests, 189 exercise checks, 11 pending`. `local-ci` puts it in the
   `ci/local` status. Write the same line to `$GITHUB_STEP_SUMMARY` when it's set, so GitHub's job
@@ -168,7 +190,7 @@ http://127.0.0.1:7317 lists the run. A failure no longer stops the push; it show
 failed `ci/local`, the same as a failed GitHub job.
 
 A run's page on the dashboard shows the same steps GitHub's job would, from the
-`ci: <step> pass|FAIL, <details>` lines. For each step's log, and for reports, write them to
+`ci: <step> start` and `ci: <step> pass|FAIL, <details>` lines. For each step's log, and for reports, write them to
 `$LOCAL_CI_ARTIFACTS`:
 
 ```bash
