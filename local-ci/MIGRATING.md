@@ -57,12 +57,13 @@ Check: `make ci` passes on a clean checkout, and `git status` is clean afterward
 
 Each job keeps its `uses:` setup steps (checkout, setup-go, setup-node, pnpm) and one
 `run: make ci-<group>`. Every job also gets the `CI_MODE` guard, so it skips when CI runs
-locally:
+locally, and still runs for a PR from a fork, which the pre-push hook never sees.
+`check-workflows` fails a job that runs `make ci` without both parts:
 
 ```yaml
 jobs:
   test:
-    if: vars.CI_MODE != 'local'
+    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +72,9 @@ jobs:
           go-version-file: go.mod
       - run: make ci-go
 ```
+
+A job with more conditions keeps both parts:
+`if: (vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork) && github.event_name == 'push'`.
 
 ## 4. Pin local-ci, and check the workflows from make ci
 

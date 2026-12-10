@@ -6,6 +6,14 @@
 #
 #   check-workflows.sh [--dir .github/workflows]
 #
+# Every job that runs `make ci` or `make ci-<group>` also needs the local-mode guard (#53):
+#
+#   if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork
+#
+# In local mode the job skips, and local-ci-serve runs the group instead. A fork's PR still runs
+# on GitHub, since the pre-push hook and the daemon never see it. A job with more conditions
+# keeps both parts, as `(vars.CI_MODE != 'local' || ...fork) && <more>`.
+#
 # A workflow that starts with a `# local-ci: github-only` comment is skipped. Use it for
 # publishing, Pages, scorecard and vulncheck workflows, which need GitHub's OIDC token or APIs.
 set -euo pipefail
@@ -31,6 +39,27 @@ steps=$(grep -nE '^[[:space:]]*(- )?run:' "${files[@]}" /dev/null | grep -vE 'ru
 if [ -n "$steps" ]; then
   echo "These workflow steps run something other than make ci-<group>. Move each command into a make ci-<group> target:"
   echo "  ${steps//$'\n'/$'\n'  }"
+  bad=1
+fi
+
+# A job's `if:` sits at four spaces under its two-space name; its steps' `run:` lines come after.
+# Print file:line:job for each job that runs make ci without both parts of the guard.
+unguarded=$(awk '
+  FNR == 1 { if (job != "" && runs && !guarded) print where; job = ""; injobs = 0 }
+  /^jobs:/ { injobs = 1; next }
+  injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+    if (job != "" && runs && !guarded) print where
+    job = $1; sub(/:$/, "", job); where = FILENAME ":" FNR ": " job; runs = 0; guarded = 0; next
+  }
+  injobs && /^[^ #]/ { if (job != "" && runs && !guarded) print where; job = ""; injobs = 0 }
+  job != "" && /^    if:/ { guarded = index($0, "vars.CI_MODE != \047local\047") && index($0, "github.event.pull_request.head.repo.fork") }
+  job != "" && /run:[[:space:]]+make ci(-[a-z0-9-]+)?[[:space:]]*$/ { runs = 1 }
+  END { if (job != "" && runs && !guarded) print where }
+' "${files[@]}")
+if [ -n "$unguarded" ]; then
+  echo "These jobs run make ci without the local-mode guard. Give each one:"
+  echo "    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork"
+  echo "  ${unguarded//$'\n'/$'\n'  }"
   bad=1
 fi
 
