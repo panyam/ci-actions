@@ -5,18 +5,19 @@ Maintained by /checkpoint: one thread per branch, pruned when the branch merges.
 
 ## At a glance
 
-- No open threads. v0.6.1 is the newest release: `local-ci pr` leaves auto-merge off unless
-  `--auto` (PR 59). PR 60 (#58) added the `ci: <step> start` line, unreleased; each repo's
-  `ci.sh` already prints it.
-- This run: released v0.5.1, v0.6.0 and v0.6.1; merged PRs 55, 57, 59 and 60; dropped the
-  devci-moved thread (PR 57 merged) and the repo-settings question (decided, below).
+- No open threads. v0.6.2 is the newest release. It fixes `check-workflows` on a
+  `defaults: run:` block (PR 65) and `parity` on a backslash in an allow-file entry (PR 62).
+- Open: #66, a kind-ingress probe flake in test.yml (low; a rerun clears it), and #11.
+- This run: merged PR 65, released v0.6.2, filed #66. Dropped "next migrations": mcpkit,
+  chakra, jaala and agni all moved onto local-ci.
 
 ## Across threads
 
 - The daemon is devci in panyam/devloop. `local-ci/serve.sh` pins its version: raise
   `devci_version` after a devloop release with daemon changes.
-- 11 repos run in `CI_MODE=local` on ci-actions v0.6.0. Their `rev` moves to v0.6.1 at the next
-  bump; until then `scripts/local-ci pr --no-auto` avoids a failing auto-merge call.
-- The 10 public ones require `ci/local` on main, admins exempt. declaire is private on GitHub
-  Free, so it can't. Auto-merge is off in all 11: a person merges, or runs /automerge.
-- Next migrations: mcpkit, chakra, jaala, then agni.
+- The 11 repos from the first wave pin v0.6.0. mcpkit, chakra, jaala and agni pin v0.6.1. All
+  of them move to v0.6.2 at their next bump: `rev=6b8b2dc046fa0e14db0f03d717bb913a45369750`.
+- mcpkit, chakra and jaala run with `CI_MODE=local`. agni is migrated, but its `CI_MODE` is unset,
+  so it still runs on GitHub.
+- The public repos in local mode require `ci/local` on main, admins exempt. declaire is private
+  on GitHub Free, so it can't. Auto-merge is off: a person merges, or runs /automerge.
