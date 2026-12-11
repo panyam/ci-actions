@@ -186,6 +186,10 @@ check "check-workflows lists every bad step" 1 "$here/check-workflows.sh" --dir 
 check "check-workflows indents the second step too" 0 grep -qE '^  .+ci.yml:5:      - run: go vet' <<<"$LAST_OUT"
 block=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run: |\n          make ci-go\n")
 check "check-workflows rejects a run block" 1 "$here/check-workflows.sh" --dir "$block"
+defaults=$(wf ci.yml "jobs:\n  t:\n    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork\n    defaults:\n      run:\n        working-directory: sub\n    steps:\n      - run: make ci-go\n")
+check "check-workflows passes a job's defaults: run: block" 0 "$here/check-workflows.sh" --dir "$defaults"
+nextline=$(wf ci.yml "jobs:\n  t:\n    steps:\n      - run:\n          go test ./...\n")
+check "check-workflows rejects a run: with its command on the next line" 1 "$here/check-workflows.sh" --dir "$nextline"
 old_node=$(wf ci.yml "jobs:\n  t:\n    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 14\n      - run: make ci\n")
 check "check-workflows rejects another Node major" 1 "$here/check-workflows.sh" --dir "$old_node"
 contains "check-workflows names both versions" "node 14"

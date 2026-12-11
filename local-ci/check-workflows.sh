@@ -35,7 +35,11 @@ done
 [ ${#files[@]} -gt 0 ] || exit 0
 
 bad=0
-steps=$(grep -nE '^[[:space:]]*(- )?run:' "${files[@]}" /dev/null | grep -vE 'run:[[:space:]]+make ci(-[a-z0-9-]+)?[[:space:]]*$' || true)
+# A bare `run:` right under `defaults:` opens the job's default shell settings, not a step (#63).
+steps=$(awk '
+  /^[[:space:]]*(- )?run:/ && !(prev ~ /^[[:space:]]*defaults:[[:space:]]*$/ && /run:[[:space:]]*$/) { print FILENAME ":" FNR ":" $0 }
+  !/^[[:space:]]*(#|$)/ { prev = $0 }
+' "${files[@]}" | grep -vE 'run:[[:space:]]+make ci(-[a-z0-9-]+)?[[:space:]]*$' || true)
 if [ -n "$steps" ]; then
   echo "These workflow steps run something other than make ci-<group>. Move each command into a make ci-<group> target:"
   echo "  ${steps//$'\n'/$'\n'  }"
