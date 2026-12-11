@@ -66,7 +66,8 @@ if [ -f "$allow" ]; then
     allowed+="$(norm "${line%% -> *}")"$'\t'"${line#* -> }"$'\n'
   done <"$allow"
 fi
-reason() { awk -F'\t' -v c="$1" '$1 == c { print $2; found = 1; exit } END { exit !found }' <<<"$allowed"; }
+# awk unescapes a -v value and drops its backslashes, so the command goes in through ENVIRON (#61).
+reason() { C="$1" awk -F'\t' '$1 == ENVIRON["C"] { print $2; found = 1; exit } END { exit !found }' <<<"$allowed"; }
 
 missing=0
 for path in $(git ls-tree --name-only "$base" .github/workflows/ 2>/dev/null); do
