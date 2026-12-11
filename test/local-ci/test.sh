@@ -238,6 +238,24 @@ mkdir -p "$par/local-ci" && mv "$par/local-ci-parity.txt" "$par/local-ci/parity.
 check "parity passes once the drop is explained" 0 bash -c "cd $par && $here/parity.sh $base"
 contains "parity shows the explanation" "listed make testds -> scripts/ci.sh runs the Datastore tests"
 
+# parity.sh: an allow-file entry whose command has a backslash (#61).
+bs=$(mktemp -d)
+git -C "$bs" init -q -b main; git -C "$bs" config user.email t@example.com; git -C "$bs" config user.name t
+mkdir -p "$bs/.github/workflows" "$bs/local-ci"
+cat >"$bs/.github/workflows/ci.yml" <<'EOF'
+jobs:
+  t:
+    steps:
+      - run: sed -n 's/^v\([0-9]*\)$/\1/p' VERSION
+EOF
+git -C "$bs" add -A; git -C "$bs" commit -qm base
+bsbase=$(git -C "$bs" rev-parse HEAD)
+cat >"$bs/local-ci/parity.txt" <<'EOF'
+sed -n 's/^v\([0-9]*\)$/\1/p' VERSION -> the version check moved to the release workflow
+EOF
+check "parity matches an allow entry with a backslash" 0 bash -c "cd $bs && $here/parity.sh $bsbase"
+contains "parity lists the backslash command" "listed sed -n 's/^v\([0-9]*\)\$/\1/p' VERSION -> the version check moved"
+
 # local-ci.sh carries a `local-ci-summary:` line from make's output.
 sum=$(repo 'ci:\n\t@echo local-ci-summary: 3 Go tests\n')
 check "local-ci reports the summary" 0 bash -c "cd $sum && $here/local-ci.sh --no-status"
