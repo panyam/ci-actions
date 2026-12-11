@@ -35,7 +35,15 @@ done
 [ ${#files[@]} -gt 0 ] || exit 0
 
 bad=0
-steps=$(grep -nE '^[[:space:]]*(- )?run:' "${files[@]}" /dev/null | grep -vE 'run:[[:space:]]+make ci(-[a-z0-9-]+)?[[:space:]]*$' || true)
+# A bare `run:` right under `defaults:` opens defaults.run (shell, working-directory), not a step
+# (#63). A bare `run:` anywhere else is a step whose command is on the next line.
+steps=$(awk '
+  FNR == 1 { prev = "" }
+  /^[[:space:]]*(- )?run:/ && !/run:[[:space:]]+make ci(-[a-z0-9-]+)?[[:space:]]*$/ {
+    if (!(/run:[[:space:]]*$/ && prev ~ /^[[:space:]]*defaults:[[:space:]]*$/)) print FILENAME ":" FNR ":" $0
+  }
+  { prev = $0 }
+' "${files[@]}")
 if [ -n "$steps" ]; then
   echo "These workflow steps run something other than make ci-<group>. Move each command into a make ci-<group> target:"
   echo "  ${steps//$'\n'/$'\n'  }"
