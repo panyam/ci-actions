@@ -325,6 +325,27 @@ check "the shim needs origin/HEAD" 1 gpush new
 contains "the shim says how to set origin/HEAD" "git remote set-head origin -a"
 git -C "$clone" remote set-head origin main
 
+# The shim's dagbump dev guard. A fake dagbump logs its arguments and GIT_DIR, and fails while
+# $fakebin/fail exists. dev mode is on while the clone's git folder has dagbump-dev.json.
+fakebin=$(mktemp -d)
+# shellcheck disable=SC2016 # the $ expressions belong to the fake script
+printf '#!/bin/sh\necho "dagbump $* GIT_DIR=$GIT_DIR" >>%s/log\n[ -f %s/fail ] && { echo "dev check failed" >&2; exit 1; }\nexit 0\n' "$fakebin" "$fakebin" >"$fakebin/dagbump"
+chmod +x "$fakebin/dagbump"
+dpush() { PATH="$fakebin:$PATH" gpush new; }
+check "the guard runs nothing outside dev mode" 0 dpush
+check "the guard didn't call dagbump" 1 test -f "$fakebin/log"
+touch "$clone/.git/dagbump-dev.json" "$fakebin/fail"
+check "the guard stops a push when dev check fails" 1 dpush
+contains "the guard shows dev check's message" "dev check failed"
+check "the guard ran dev check without GIT_DIR" 0 grep -qx "dagbump dev check GIT_DIR=" "$fakebin/log"
+rm "$fakebin/fail"
+check "the guard lets the push through when dev check passes" 0 dpush
+contains "the guard went on to make ci" "ran-ci"
+nopath() { local PATH; PATH="$(dirname "$(command -v git)"):/usr/bin:/bin"; gpush new; }
+check "the guard needs dagbump on PATH in dev mode" 1 nopath
+contains "the guard says dagbump isn't on PATH" "dagbump isn't on PATH"
+rm "$clone/.git/dagbump-dev.json"
+
 # unchecked.sh, against a fake gh. CI_MODE turned local at 01:25. PR 382 merged after that with
 # only skipped check runs, as notation's did. 300 merged before it, and 400 has ci/local. 383's
 # head has nothing, but its merge commit has ci/local.

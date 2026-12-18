@@ -12,6 +12,10 @@
 # It refuses when core.hooksPath points anywhere but scripts/hooks, because unsetting it would
 # turn off that folder's other hooks. It also refuses to replace a pre-push hook it didn't write,
 # unless --force is given. Running it again changes nothing.
+#
+# The shim also runs dagbump's dev guard (panyam/devloop#131). In a worktree that
+# \`dagbump dev on\` linked to local clones, it runs \`dagbump dev check\`, which stops a push
+# until \`dagbump dev push\` has pinned the clones. Elsewhere the guard does nothing.
 set -euo pipefail
 
 force=0
@@ -44,6 +48,11 @@ cat >"$hook" <<EOF
 $marker
 # Runs the default branch's scripts/local-ci pre-push, whatever branch is being pushed. Written by
 # \`scripts/local-ci install-hook\`. \`git push --no-verify\` skips it.
+# dagbump dev guard (panyam/devloop#131)
+if [ -f "\$(git rev-parse --git-path dagbump-dev.json)" ]; then
+  command -v dagbump >/dev/null || { echo "dagbump dev guard: this worktree is in dev mode, but dagbump isn't on PATH. git push --no-verify skips the guard." >&2; exit 1; }
+  (unset \$(git rev-parse --local-env-vars); dagbump dev check </dev/null) || exit 1
+fi
 set -euo pipefail
 if ! git rev-parse -q --verify origin/HEAD >/dev/null; then
   echo "local-ci: origin/HEAD isn't set, so the hook can't find the default branch. Run: git remote set-head origin -a" >&2
