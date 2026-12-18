@@ -255,6 +255,24 @@ commit passed "Run heavy here" skips them on GitHub.
 install it on the repo. Each run then also posts a `local-ci` check run with its steps and
 annotations.
 
+**Send runs to GitHub when devci is busy.** devci sends a push run that has waited longer than
+`serve -overflow-after` (5 minutes) to GitHub Actions, in a public repo (panyam/devloop#138).
+It posts `ci/local` from the workflows' results, so branch protection needs no change. A
+workflow opts in with a `workflow_dispatch:` trigger and a third clause in each guarded job:
+
+```yaml
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  test:
+    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork || github.event_name == 'workflow_dispatch'
+```
+
+`check-workflows` accepts the extra clause. A private repo keeps every run on this machine,
+since GitHub bills its Actions minutes.
+
 ## 8. Write it down
 
 Add a line to the repo's CLAUDE.md or README: where CI lives (`make ci`, the groups), that

@@ -202,6 +202,8 @@ noforks=$(wf ci.yml "jobs:\n  t:\n    if: vars.CI_MODE != 'local'\n    steps:\n 
 check "check-workflows wants forks to run on GitHub" 1 "$here/check-workflows.sh" --dir "$noforks"
 more=$(wf ci.yml "on:\n  push:\njobs:\n  t:\n    if: (vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork) \&\& github.event_name == 'push'\n    steps:\n      - run: make ci-zap\n")
 check "check-workflows passes a guard with more conditions" 0 "$here/check-workflows.sh" --dir "$more"
+overflow=$(wf ci.yml "on:\n  pull_request:\n  workflow_dispatch:\njobs:\n  t:\n    if: vars.CI_MODE != 'local' || github.event.pull_request.head.repo.fork || github.event_name == 'workflow_dispatch'\n    steps:\n      - run: make ci-go\n")
+check "check-workflows passes devci's overflow clause" 0 "$here/check-workflows.sh" --dir "$overflow"
 setup=$(wf ci.yml "jobs:\n  lint:\n    steps:\n      - uses: actions/checkout@v4\n")
 check "check-workflows leaves jobs that run no make ci alone" 0 "$here/check-workflows.sh" --dir "$setup"
 exempt=$(wf publish.yml "# local-ci: github-only. npm trusted publishing needs GitHub's OIDC token.\njobs:\n  p:\n    steps:\n      - run: npm publish\n")
