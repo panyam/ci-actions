@@ -187,6 +187,27 @@ jobs:
       dry-run: true
       test-command: node -e "if (require('./index.js') !== 1) process.exit(1)" && ${{ matrix.pnpm }}
 
+  # A prerelease publishes under its own dist-tag, not latest. dagbump dev tag
+  # and dev push cut versions like 1.2.4-dev.1.
+  npm-publish-prerelease:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      working-directory: test/npm-publish/prerelease
+      tag: v0.0.1-dev.1
+      dry-run: true
+
+  npm-publish-prerelease-tag:
+    needs: npm-publish-prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GOT: ${{ needs.npm-publish-prerelease.outputs.dist-tag }}
+        run: |
+          [ "$GOT" = dev ] || { echo "0.0.1-dev.1 published under ${GOT:-nothing}, want dev" >&2; exit 1; }
+
   # One job builds and saves under a key unique to this run, and the next restores it. The second
   # job does not save, so it reports the entry it restored.
   go-build-cache-save:
