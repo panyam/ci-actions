@@ -60,6 +60,14 @@ on:
         description: Optional command run after the build, e.g. "pnpm test". Leave empty when the caller tests in its own job.
         type: string
         default: ''
+      dist-tag:
+        description: The npm dist-tag to publish under. Empty means latest for a version like 1.2.3, and the prerelease's first word for a version like 1.2.4-dev.1 ("dev"), so a prerelease never moves latest. A prerelease that starts with a number, like 1.2.4-0, gets "next".
+        type: string
+        default: ''
+    outputs:
+      dist-tag:
+        description: The dist-tag the package was published, or would have been published, under.
+        value: ${{ jobs.publish.outputs.dist-tag }}
 
 permissions:
   contents: read
@@ -68,6 +76,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      dist-tag: ${{ steps.publish.outputs.dist-tag }}
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
@@ -129,17 +139,30 @@ jobs:
             console.log(p.name + "@" + p.version + ": " + p.files.length + " files");
           '
       - name: Publish, unless this version is already on npm
+        id: publish
         env:
           DRY_RUN: ${{ inputs.dry-run }}
+          DIST_TAG: ${{ inputs.dist-tag }}
         run: |
           name="$(node -p "require('./package.json').name")"
           v="$(node -p "require('./package.json').version")"
+          # A prerelease gets its own dist-tag, so 1.2.4-dev.1 never becomes latest.
+          tag="$DIST_TAG"
+          if [ -z "$tag" ]; then
+            case "$v" in
+              *-*) pre="${v#*-}"; tag="${pre%%.*}"
+                   case "$tag" in ''|[0-9]*) tag=next ;; esac ;;
+              *) tag=latest ;;
+            esac
+          fi
+          echo "dist-tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "${name}@${v} publishes under the ${tag} dist-tag"
           if npm view "${name}@${v}" version >/dev/null 2>&1; then
             echo "${name}@${v} is already published"
             exit 0
           fi
           if [ "$DRY_RUN" = true ]; then
-            npm publish --dry-run --access public
+            npm publish --dry-run --access public --tag "$tag"
           else
-            npm publish --provenance --access public
+            npm publish --provenance --access public --tag "$tag"
           fi
