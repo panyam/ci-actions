@@ -611,6 +611,12 @@ check "check-binaries --staged stops a binary over 1 MB" 1 bash -c "cd $cb && $h
 contains "check-binaries names the big binary" "big.png (binary"
 lacks "check-binaries passes a small binary" "small.png"
 lacks "check-binaries passes a big text file" "big.txt"
+# Latin-1 bytes aren't valid UTF-8. The NUL count must not depend on the locale.
+awk 'BEGIN{for(i=0;i<60000;i++) printf "caf\351 au lait, encore\n"}' >"$cb/latin1.txt"
+git -C "$cb" add latin1.txt
+check "check-binaries --staged passes a big Latin-1 text file" 1 bash -c "cd $cb && LC_ALL=en_US.UTF-8 $here/check-binaries.sh --staged"
+lacks "check-binaries didn't flag the Latin-1 file" "latin1.txt"
+lacks "check-binaries had no tr error" "Illegal byte sequence"
 echo 'big.png allow-binary' >"$cb/.gitattributes"; git -C "$cb" add .gitattributes
 check "check-binaries honours allow-binary" 0 bash -c "cd $cb && $here/check-binaries.sh --staged"
 git -C "$cb" commit -qm assets
