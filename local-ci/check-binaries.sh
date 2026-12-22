@@ -35,7 +35,7 @@ classify() {
     1f8b* | 504b0304* | fd377a585a00* | 425a68* | 28b52ffd* | 377abcaf271c* | 526172211a*) echo archive; return ;;
   esac
   [ "$(dd if="$tmp" bs=1 skip=257 count=5 2>/dev/null)" = ustar ] && { echo archive; return; }
-  if [ "$size" -gt "$max" ] && [ "$(tr -d '\000' <"$tmp" | wc -c)" -lt "$(wc -c <"$tmp")" ]; then
+  if [ "$size" -gt "$max" ] && [ "$(LC_ALL=C tr -d '\000' <"$tmp" | wc -c)" -lt "$(wc -c <"$tmp")" ]; then
     echo "binary, $((size / 1024)) KB"
   fi
 }
