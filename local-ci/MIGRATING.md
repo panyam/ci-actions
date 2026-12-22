@@ -158,6 +158,12 @@ with no CI at all (#30). With `CI_MODE` at `local`, the hook runs `make ci`. Oth
 `make prepush` if the Makefile has one, for checks the repo always runs locally, and does nothing
 if it doesn't.
 
+The hook also runs `check-binaries --push` in every mode, and `install-hook` writes a pre-commit
+hook that runs `check-binaries --staged`. Both stop executables, archives, and other binary files
+over 1 MB. Add `scripts/local-ci check-binaries` to one of the `ci-*` groups too, so a commit made
+without the hooks still fails CI. A file that belongs in the repo gets `<path> allow-binary` in
+`.gitattributes`.
+
 Check: push a branch. Nothing extra runs while `CI_MODE` is unset, apart from `make prepush`.
 
 ## 7. Try local mode, then decide which mode the repo stays in

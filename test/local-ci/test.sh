@@ -309,8 +309,8 @@ clone=$(mktemp -d); git clone -q "$origin" "$clone"
 git -C "$clone" config user.email t@example.com; git -C "$clone" config user.name t
 git -C "$clone" config core.hooksPath scripts/hooks
 gpush() { # gpush <branch>: commit on <branch> and push it, in local mode
-  (cd "$clone" && git checkout -q "$1" && git commit -q --allow-empty -m "on $1" &&
-    CI_MODE=local LOCAL_CI_NO_STATUS=1 LOCAL_CI_HOME=$(dirname "$here") git push -q origin "$1")
+  (cd "$clone" && export LOCAL_CI_HOME; LOCAL_CI_HOME=$(dirname "$here") && git checkout -q "$1" &&
+    git commit -q --allow-empty -m "on $1" && CI_MODE=local LOCAL_CI_NO_STATUS=1 git push -q origin "$1")
 }
 git -C "$clone" branch -q old main~1
 git -C "$clone" branch -q new main
@@ -322,6 +322,12 @@ contains "the shim says to merge the default branch" "Merge the default branch"
 lacks "the old branch's own hook didn't run" "old-hook"
 check "the shim runs make ci on a new branch" 0 gpush new
 contains "the shim ran the new branch's make ci" "ran-ci"
+printf '\317\372\355\376bin' >"$clone/stray"
+check "the pre-commit shim stops an executable" 1 bash -c "cd $clone && git add stray && LOCAL_CI_HOME=$(dirname "$here") git commit -qm stray"
+contains "the pre-commit shim names it" "stray (executable)"
+check "the pre-commit shim warns when it can't run" 0 bash -c "cd $clone && LOCAL_CI_HOME=/nonexistent git commit -qm stray"
+contains "the pre-commit shim says it didn't check" "wasn't checked for binaries"
+git -C "$clone" reset -q --hard HEAD~1
 git -C "$clone" remote set-head origin -d
 check "the shim needs origin/HEAD" 1 gpush new
 contains "the shim says how to set origin/HEAD" "git remote set-head origin -a"
@@ -584,5 +590,53 @@ check "local-ci on the default branch runs unchecked" 0 bash -c "cd $clone && gi
 contains "local-ci lists the untested PR" "#401"
 check "local-ci on another branch skips unchecked" 0 bash -c "cd $clone && git checkout -q new && PATH=$fake:\$PATH FAKE_MODE=local $here/local-ci.sh"
 lacks "local-ci on another branch lists nothing" "#401"
+
+# check-binaries.sh
+cb=$(repo 'ci:\n\t@true\n')
+macho() { printf '\317\372\355\376\014\000\000\001rest-of-binary' >"$1"; }
+macho "$cb/tool"
+git -C "$cb" add tool
+check "check-binaries --staged stops an executable" 1 bash -c "cd $cb && $here/check-binaries.sh --staged"
+contains "check-binaries names the file" "tool (executable)"
+git -C "$cb" rm -q --cached tool; rm "$cb/tool"
+(cd "$cb" && mkdir d && echo hi >d/a && tar cf t.tar d && gzip -k t.tar && git add t.tar t.tar.gz)
+check "check-binaries --staged stops archives" 1 bash -c "cd $cb && $here/check-binaries.sh --staged"
+contains "check-binaries catches tar" "t.tar (archive)"
+contains "check-binaries catches gzip" "t.tar.gz (archive)"
+git -C "$cb" rm -q --cached t.tar t.tar.gz
+head -c 2000000 /dev/zero >"$cb/big.png"; head -c 500000 /dev/zero >"$cb/small.png"
+awk 'BEGIN{for(i=0;i<40000;i++) print "a line of text that repeats"}' >"$cb/big.txt"
+git -C "$cb" add big.png small.png big.txt
+check "check-binaries --staged stops a binary over 1 MB" 1 bash -c "cd $cb && $here/check-binaries.sh --staged"
+contains "check-binaries names the big binary" "big.png (binary"
+lacks "check-binaries passes a small binary" "small.png"
+lacks "check-binaries passes a big text file" "big.txt"
+echo 'big.png allow-binary' >"$cb/.gitattributes"; git -C "$cb" add .gitattributes
+check "check-binaries honours allow-binary" 0 bash -c "cd $cb && $here/check-binaries.sh --staged"
+git -C "$cb" commit -qm assets
+check "check-binaries passes the tree" 0 bash -c "cd $cb && $here/check-binaries.sh"
+macho "$cb/tool"; git -C "$cb" add tool; git -C "$cb" commit -qm tool --no-verify
+check "check-binaries stops a tracked executable in the tree" 1 bash -c "cd $cb && $here/check-binaries.sh"
+git -C "$cb" rm -q tool
+check "check-binaries --staged lets a binary be deleted" 0 bash -c "cd $cb && $here/check-binaries.sh --staged"
+git -C "$cb" commit -qm untool
+# --push looks at every commit no remote has, so a binary added and then deleted still counts.
+cbr=$(mktemp -d); git init -q --bare "$cbr"
+git -C "$cb" remote add origin "$cbr"; git -C "$cb" push -q origin main 2>/dev/null
+pushline() { echo "refs/heads/main $(git -C "$cb" rev-parse HEAD) refs/heads/main $zero"; }
+check "check-binaries --push passes what the remote has" 0 bash -c "cd $cb && echo '$(pushline)' | $here/check-binaries.sh --push"
+macho "$cb/tool2"; git -C "$cb" add tool2; git -C "$cb" commit -qm tool2 --no-verify
+git -C "$cb" rm -q tool2; git -C "$cb" commit -qm untool2
+check "check-binaries --push finds a binary deleted before the push" 1 bash -c "cd $cb && echo '$(pushline)' | $here/check-binaries.sh --push"
+contains "check-binaries --push names it" "tool2 (executable)"
+check "check-binaries --push with no input passes" 0 bash -c "cd $cb && $here/check-binaries.sh --push </dev/null"
+check "pre-push runs check-binaries" 1 bash -c "cd $cb && echo '$(pushline)' | CI_MODE=github $here/pre-push origin url"
+contains "pre-push says why" "build artifacts would enter the repo"
+check "install-hook writes the pre-commit shim" 0 bash -c "cd $cb && $here/install-hook.sh"
+check "the pre-commit shim is executable" 0 test -x "$cb/.git/hooks/pre-commit"
+printf '#!/bin/sh\necho mine\n' >"$cb/.git/hooks/pre-commit"
+check "install-hook keeps a pre-commit hook it didn't write" 0 bash -c "cd $cb && $here/install-hook.sh"
+contains "install-hook says the pre-commit hook was left" "doesn't check for binaries"
+check "install-hook left it as it was" 0 grep -q mine "$cb/.git/hooks/pre-commit"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

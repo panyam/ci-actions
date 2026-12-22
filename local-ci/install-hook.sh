@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs local-ci's pre-push hook in this clone, so every branch runs the same hook
+# Installs local-ci's pre-push and pre-commit hooks in this clone, so every branch runs the same hook
 # (panyam/ci-actions#30).
 #
 #   install-hook.sh [--force]
@@ -68,5 +68,37 @@ fi
 bash "\$tmp" pre-push "\$@"
 EOF
 chmod +x "$hook"
-[ -z "$hooks_path" ] || git config --unset core.hooksPath
 echo "install-hook: wrote $hook"
+
+# The pre-commit shim runs check-binaries.sh on the staged files. It leaves a pre-commit hook it
+# didn't write alone, and says so, since that hook may do other work.
+commit_hook="$hooks_dir/pre-commit"
+if [ -e "$commit_hook" ] && ! grep -qF "$marker" "$commit_hook" && [ "$force" = 0 ]; then
+  echo "install-hook: $commit_hook exists and local-ci didn't write it, so it doesn't check for binaries. Add \`scripts/local-ci check-binaries --staged\` to it, or run with --force to replace it." >&2
+else
+  cat >"$commit_hook" <<EOF
+#!/usr/bin/env bash
+$marker
+# Runs the default branch's scripts/local-ci check-binaries --staged, which stops a commit that
+# adds an executable, an archive, or a binary file over 1 MB. Written by
+# \`scripts/local-ci install-hook\`. \`git commit --no-verify\` skips it.
+set -euo pipefail
+tmp=\$(mktemp)
+trap 'rm -f "\$tmp"' EXIT
+git show origin/HEAD:scripts/local-ci >"\$tmp" 2>/dev/null || exit 0
+# A default branch pinned before check-binaries existed has nothing to run.
+grep -q check-binaries "\$tmp" || exit 0
+# Only a finding stops the commit. A failed download, such as when offline, warns instead.
+out=\$(mktemp)
+trap 'rm -f "\$tmp" "\$out"' EXIT
+rc=0
+bash "\$tmp" check-binaries --staged 2>"\$out" || rc=\$?
+cat "\$out" >&2
+[ "\$rc" = 1 ] && grep -q '^check-binaries: ' "\$out" && exit 1
+[ "\$rc" = 0 ] || echo "pre-commit: couldn't run check-binaries (exit \$rc), so this commit wasn't checked for binaries." >&2
+exit 0
+EOF
+  chmod +x "$commit_hook"
+  echo "install-hook: wrote $commit_hook"
+fi
+[ -z "$hooks_path" ] || git config --unset core.hooksPath
